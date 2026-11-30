@@ -5,7 +5,7 @@
  */
 
 import express, { type NextFunction, type Request, type Response } from 'express'
-import cors from 'cors'
+import cors, { type CorsOptions } from 'cors'
 import { dbStatus } from './config/db.js'
 import authRoutes from './routes/authRoutes.js'
 import categoriaRoutes from './routes/categoriaRoutes.js'
@@ -18,7 +18,26 @@ import gamificacionRoutes from './routes/gamificacionRoutes.js'
 
 const app = express()
 
-app.use(cors())
+const opcionesCors: CorsOptions = {
+  origin(origin, callback) {
+    if (!origin) {
+      callback(null, true)
+      return
+    }
+
+    let origenCliente: string
+    try {
+      origenCliente = new URL(process.env.CLIENT_URL || 'http://localhost:5173').origin
+    } catch {
+      callback(new Error('CLIENT_URL debe ser una URL válida'))
+      return
+    }
+
+    callback(null, origin === origenCliente)
+  },
+}
+
+app.use(cors(opcionesCors))
 app.use(express.json())
 
 // GET /api/health -> indica si la API y la base de datos estan funcionando

@@ -68,6 +68,33 @@ describe('app', () => {
     expect(capas.slice(0, 2).map((capa) => capa.name)).toEqual(['corsMiddleware', 'jsonParser'])
   })
 
+  it('solo permite CORS desde CLIENT_URL', async () => {
+    const servidor = app.listen(0)
+    await new Promise<void>((resolve) => servidor.once('listening', resolve))
+    const direccion = servidor.address()
+    const clienteUrl = process.env.CLIENT_URL
+    if (!direccion || typeof direccion === 'string' || !clienteUrl) {
+      throw new Error('No se pudo preparar la prueba de CORS')
+    }
+    const url = `http://127.0.0.1:${direccion.port}/api/health`
+
+    try {
+      const permitido = await fetch(url, {
+        headers: { Origin: clienteUrl },
+      })
+      const rechazado = await fetch(url, {
+        headers: { Origin: 'https://sitio-externo.example' },
+      })
+
+      expect(permitido.headers.get('access-control-allow-origin')).toBe(clienteUrl)
+      expect(rechazado.headers.get('access-control-allow-origin')).toBeNull()
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        servidor.close((error) => error ? reject(error) : resolve())
+      })
+    }
+  })
+
   it('expone el endpoint de salud', () => {
     const salud = capas.find((capa) => capa.route?.path === '/api/health')
     expect(salud).toBeDefined()

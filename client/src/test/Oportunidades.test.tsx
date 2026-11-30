@@ -3,9 +3,9 @@
  * Integrantes: Estela Fernandez Trujillo, Airam Prieto Gonzalez, Sergio Gonzalez Sanchez
  * Funcion: Tests de la paginacion del catalogo de oportunidades.
  */
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import Oportunidades from '../pages/Oportunidades.tsx'
 import type { Oferta } from '../ofertas.ts'
 import { VOLUNTARIO, oferta, simularApi, turno } from './api.ts'
@@ -33,6 +33,10 @@ const catalogo30 = (_cuerpo: unknown, url: string) => {
 function renderizar() {
   render(<Oportunidades usuario={VOLUNTARIO} onCerrarSesion={() => {}} />)
 }
+
+afterEach(() => {
+  window.history.replaceState(null, '', '/')
+})
 
 describe('Oportunidades: paginacion', () => {
   it('pide la primera pagina y muestra el total y el tramo visible', async () => {
@@ -86,5 +90,34 @@ describe('Oportunidades: paginacion', () => {
     expect(await screen.findByText('20 oportunidades · Mostrando 13–20')).toBeInTheDocument()
     expect(urlsCatalogo().slice(-2)).toEqual(['/api/ofertas?pagina=3', '/api/ofertas?pagina=2'])
     expect(screen.getByRole('button', { name: 'Página 2' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  it('inicializa filtros desde la URL y permite limpiarlos en una búsqueda vacía', async () => {
+    window.history.replaceState(null, '', '/oportunidades?q=playa&isla=desconocida')
+    simularApi({
+      'GET /api/categorias': { status: 500, body: [] },
+      'GET /api/ofertas': pagina([], 0, 1),
+    })
+    renderizar()
+
+    expect(await screen.findByText('No hemos encontrado oportunidades con esos filtros.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Buscar')).toHaveValue('playa')
+    expect(screen.getByLabelText('Isla')).toHaveValue('')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Limpiar filtros' }))
+
+    expect(await screen.findByText('Todavía no hay oportunidades publicadas.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Buscar')).toHaveValue('')
+    await waitFor(() => expect(urlsCatalogo().at(-1)).toBe('/api/ofertas?pagina=1'))
+  })
+
+  it('muestra errores al fallar la carga del catálogo', async () => {
+    simularApi({
+      'GET /api/categorias': { body: [] },
+      'GET /api/ofertas': { status: 503, body: { message: 'Catálogo temporalmente no disponible' } },
+    })
+    renderizar()
+
+    expect(await screen.findByText('Catálogo temporalmente no disponible')).toBeInTheDocument()
   })
 })

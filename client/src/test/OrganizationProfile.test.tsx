@@ -104,4 +104,86 @@ describe('OrganizationProfile', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cargar el perfil')
   })
+
+  it('muestra valores por defecto y cuenta ofertas publicadas y borradores', async () => {
+    simularApi({
+      'GET /api/auth/me': { body: { user: { ...OFERTANTE, ofertante: {} } } },
+      'GET /api/ofertas/mias': {
+        body: [
+          { id: 'of1', titulo: 'Oferta publicada', estado: 'publicada', ubicacion: null },
+          { id: 'of2', titulo: 'Borrador', estado: 'borrador', ubicacion: { municipio: 'Telde' } },
+          { id: 'of3', titulo: 'Oferta cerrada', estado: 'cerrada', ubicacion: null },
+        ],
+      },
+    })
+    abrir()
+
+    expect(await screen.findByText('Organización')).toBeInTheDocument()
+    expect(screen.getByText('Ubicación no indicada')).toBeInTheDocument()
+    expect(screen.getByText('Todavía no has añadido una descripción.')).toBeInTheDocument()
+    expect(screen.getByText('Oferta publicada')).toBeInTheDocument()
+    expect(screen.getByText('Borrador')).toBeInTheDocument()
+
+    const estadisticas = screen.getByRole('region', { name: 'Resumen de la organización' })
+    expect(within(estadisticas).getByText('1')).toBeInTheDocument()
+    expect(within(estadisticas).getByText('2')).toBeInTheDocument()
+    expect(within(estadisticas).getByText('—')).toBeInTheDocument()
+  })
+
+  it('mantiene el editor abierto e informa si falla el guardado del perfil', async () => {
+    simularApi({
+      'GET /api/auth/me': { body: { user: userProfile } },
+      'GET /api/ofertas/mias': { body: [] },
+      'PATCH /api/auth/me': { status: 400, body: { message: 'El CIF no es válido' } },
+    })
+    abrir()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar perfil' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('El CIF no es válido')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
+
+  it('valida la imagen, guarda el avatar y limpia la vista previa al cerrar el editor', async () => {
+    const archivoValido = new File(['imagen'], 'logo.png', { type: 'image/png' })
+    const crearUrl = vi.fn(() => 'blob:logo')
+    const revocarUrl = vi.fn()
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: crearUrl, revokeObjectURL: revocarUrl }))
+    const onUsuarioActualizado = vi.fn()
+    simularApi({
+      'GET /api/auth/me': { body: { user: userProfile } },
+      'GET /api/ofertas/mias': { body: [] },
+      'PATCH /api/auth/me': {
+        body: { user: { ...OFERTANTE, avatarUrl: '/uploads/logo.png' } },
+      },
+    })
+    abrir(onUsuarioActualizado)
+    const user = userEvent.setup({ applyAccept: false })
+
+    await user.click(await screen.findByRole('button', { name: 'Editar perfil' }))
+    const entradaImagen = screen.getByLabelText('Imagen de perfil')
+    await user.upload(
+      entradaImagen,
+      new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'demasiado-grande.png', { type: 'image/png' }),
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('La imagen no puede superar los 5 MB')
+
+    await user.upload(entradaImagen, archivoValido)
+    expect(screen.getByRole('img', { name: 'Vista previa de la imagen de perfil' })).toHaveAttribute(
+      'src',
+      'blob:logo',
+    )
+    await user.type(screen.getByLabelText('Contraseña actual'), 'clave-anterior')
+    await user.type(screen.getByLabelText('Nueva contraseña'), 'clave-nueva-segura')
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }))
+
+    expect(onUsuarioActualizado).toHaveBeenCalledOnce()
+    expect(await screen.findByRole('img', { name: 'Logo de Asociación' })).toHaveAttribute(
+      'src',
+      '/uploads/logo.png',
+    )
+    expect(crearUrl).toHaveBeenCalledWith(archivoValido)
+    expect(revocarUrl).toHaveBeenCalledWith('blob:logo')
+  })
 })

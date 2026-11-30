@@ -146,6 +146,30 @@ describe('Retos', () => {
     expect(urls).toContain(`/api/gamificacion/ranking?mes=${anterior}&isla=tenerife`)
   })
 
+  it('mantiene la petición del ranking en el mismo origen con valores de filtro manipulados', async () => {
+    simular((mes, isla) => ranking({ mes, isla, ranking: [], participantes: 0, tuPosicion: null }))
+    render(<Retos usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+
+    await screen.findByText(/Nadie ha completado todavía una colaboración este mes/)
+    const isla = screen.getByLabelText('Isla') as HTMLSelectElement
+    const opcionManipulada = document.createElement('option')
+    opcionManipulada.value = '//sitio-externo.example/ruta'
+    opcionManipulada.textContent = 'Opción manipulada'
+    isla.append(opcionManipulada)
+    await userEvent.selectOptions(isla, opcionManipulada.value)
+
+    const peticion = await vi.waitFor(() => {
+      const solicitud = vi.mocked(fetch).mock.calls
+        .map(([url]) => String(url))
+        .find((url) => new URL(url, window.location.origin).searchParams.get('isla') === opcionManipulada.value)
+      if (!solicitud) throw new Error('No se solicitó el ranking con el filtro actualizado')
+      return solicitud
+    })
+    const urlPeticion = new URL(peticion, window.location.origin)
+    expect(urlPeticion.origin).toBe(window.location.origin)
+    expect(urlPeticion.pathname).toBe('/api/gamificacion/ranking')
+  })
+
   it('muestra el error del servidor', async () => {
     simularApi({
       'GET /api/gamificacion/logros': { status: 500, body: { message: 'No se pudieron cargar tus retos' } },

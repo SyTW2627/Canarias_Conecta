@@ -116,4 +116,40 @@ describe('MisInscripciones', () => {
     expect(screen.queryByRole('button', { name: 'Sí, cancelar' })).not.toBeInTheDocument()
     expect(llamadas.some((l) => l.metodo === 'PATCH')).toBe(false)
   })
+
+  it('agrupa las inscripciones sin fecha y muestra el motivo del rechazo', async () => {
+    simularApi({
+      'GET /api/inscripciones/mias': {
+        body: [inscripcion({
+          fecha: null,
+          estado: 'rechazada',
+          motivoRechazo: 'Se cubrieron todas las plazas',
+          puedeCancelar: false,
+        })],
+      },
+    })
+    abrir()
+
+    expect(await screen.findByRole('heading', { name: 'Fecha pendiente' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Fecha pendiente')).toBeInTheDocument()
+    expect(screen.getByText('Motivo del rechazo: Se cubrieron todas las plazas')).toBeInTheDocument()
+  })
+
+  it('muestra el error devuelto si no se puede cancelar una inscripción', async () => {
+    simularApi({
+      'GET /api/inscripciones/mias': { body: [inscripcion()] },
+      'PATCH /api/inscripciones/i1/cancelar': { status: 409, body: {} },
+    })
+    abrir()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar inscripción' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Sí, cancelar' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cancelar la inscripción')
+  })
+
+  it('muestra el error por defecto si no se pueden cargar las inscripciones', async () => {
+    simularApi({ 'GET /api/inscripciones/mias': { status: 500, body: {} } })
+    render(<MisInscripciones usuario={VOLUNTARIO} onCerrarSesion={() => {}} />)
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron cargar las inscripciones')
+  })
 })

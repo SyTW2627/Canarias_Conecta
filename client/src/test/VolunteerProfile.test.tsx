@@ -139,4 +139,28 @@ describe('VolunteerProfile', () => {
 
     expect(await screen.findByText('No se pudo cargar el historial')).toBeInTheDocument()
   })
+
+  it('valida el tamaño de la foto de perfil y muestra errores al guardar', async () => {
+    simularApi({
+      'GET /api/inscripciones/mias': { body: [] },
+      'GET /api/categorias': { body: [] },
+      'GET /api/auth/me': { body: perfil },
+      'PATCH /api/auth/me': { status: 400, body: { message: 'La contraseña actual no es correcta' } },
+    })
+    abrir()
+    const user = userEvent.setup({ applyAccept: false })
+    await user.click(await screen.findByRole('button', { name: 'Editar perfil' }))
+    await user.upload(
+      screen.getByLabelText('Foto de perfil'),
+      new File([new Uint8Array(5 * 1024 * 1024 + 1)], 'foto.png', { type: 'image/png' }),
+    )
+    expect(screen.getByRole('alert')).toHaveTextContent('La imagen no puede superar los 5 MB')
+
+    await user.type(screen.getByLabelText('Contraseña actual'), 'clave-anterior')
+    await user.type(screen.getByLabelText('Nueva contraseña'), 'clave-nueva-segura')
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('La contraseña actual no es correcta')
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
+  })
 })

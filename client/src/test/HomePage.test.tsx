@@ -50,6 +50,47 @@ describe('HomePage', () => {
     expect(screen.getByText('No hay planes publicados para este día')).toBeInTheDocument()
   })
 
+  it('muestra la actividad inscrita, planes disponibles y un aviso de solapamiento', async () => {
+    const turnoPropio = turno('propio', 2, 1)
+    const turnoDisponible = turno('disponible', 2, 2)
+    simularApi({
+      'GET /api/ofertas': {
+        body: [
+          oferta([turnoPropio], { id: 'of-propia', titulo: 'Huerto comunitario' }),
+          oferta([turnoDisponible], { id: 'of-disponible', titulo: 'Limpieza de playa' }),
+        ],
+      },
+      'GET /api/inscripciones/mias': {
+        body: [{
+          id: 'inscripcion-propia',
+          ofertaId: 'of-propia',
+          titulo: 'Huerto comunitario',
+          organizador: 'Asociación',
+          fecha: turnoPropio.fecha,
+          estado: 'en_espera',
+          inicio: turnoPropio.fecha,
+          posicionEspera: 1,
+          turnos: [{
+            id: turnoPropio.id,
+            fecha: turnoPropio.fecha,
+            horaInicio: turnoPropio.horaInicio,
+            horaFin: turnoPropio.horaFin,
+          }],
+        }],
+      },
+    })
+    renderizarVoluntario()
+
+    await screen.findByText('Huerto comunitario')
+    await userEvent.click(screen.getByRole('button', { name: /tienes un plan/ }))
+
+    expect(screen.getByText('En lista de espera (puesto 1)')).toBeInTheDocument()
+    expect(screen.getByText('Coincide con Huerto comunitario (10:00 - 13:00)')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Limpieza de playa' })).toBeInTheDocument()
+    expect(screen.getByText('2 plazas libres')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Ver inscripción' })).toHaveAttribute('href', '/mis_inscripciones')
+  })
+
   it('muestra el panel de agenda de la organización sin ofertas publicadas', async () => {
     simularApi({
       'GET /api/ofertas/mias': { body: [] },

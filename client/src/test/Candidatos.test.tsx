@@ -141,4 +141,85 @@ describe('Candidatos', () => {
 
     expect(llamadas.find((l) => l.metodo === 'PATCH')?.cuerpo).toEqual({ asistio: false })
   })
+
+  it('permite consultar el perfil del candidato y muestra los datos vacíos', async () => {
+    simularApi({
+      [`GET /api/ofertas/mias/${MI_OFERTA.id}`]: { body: MI_OFERTA },
+      [`GET /api/inscripciones/oferta/${MI_OFERTA.id}`]: { body: [candidato('a', 'Ana')] },
+    })
+    abrir()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Ver perfil' }))
+
+    expect(screen.getByText('No ha escrito una presentación.')).toBeInTheDocument()
+    expect(screen.getByText('Sin intereses indicados.')).toBeInTheDocument()
+    expect(screen.getByText('Sin habilidades indicadas.')).toBeInTheDocument()
+    expect(screen.getByText('Sin idiomas indicados.')).toBeInTheDocument()
+    expect(screen.getByText('Los datos de contacto se muestran al aceptar la solicitud.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Ocultar perfil' })).toHaveAttribute('aria-expanded', 'true')
+  })
+
+  it('rechaza una solicitud guardando el motivo y actualiza el filtro', async () => {
+    let rechazado = false
+    const llamadas = simularApi({
+      [`GET /api/ofertas/mias/${MI_OFERTA.id}`]: { body: MI_OFERTA },
+      [`GET /api/inscripciones/oferta/${MI_OFERTA.id}`]: () => ({
+        body: [candidato('a', 'Ana', rechazado
+          ? { estado: 'rechazada', motivoRechazo: 'No coincide con el horario' }
+          : {})],
+      }),
+      'PATCH /api/inscripciones/a/rechazar': (cuerpo) => {
+        rechazado = true
+        return { body: { motivo: (cuerpo as { motivo: string }).motivo } }
+      },
+    })
+    abrir()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Rechazar' }))
+    await userEvent.type(
+      screen.getByLabelText('Motivo del rechazo (opcional, lo verá el voluntario)'),
+      'No coincide con el horario',
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar rechazo' }))
+
+    expect(llamadas.find((llamada) => llamada.metodo === 'PATCH')?.cuerpo).toEqual({
+      motivo: 'No coincide con el horario',
+    })
+    await userEvent.click(await screen.findByRole('tab', { name: 'Rechazados 1' }))
+    expect(screen.getByText('Motivo del rechazo: No coincide con el horario')).toBeInTheDocument()
+  })
+
+  it('valida la valoración y la guarda con palmeras y comentario', async () => {
+    let valorada = false
+    const llamadas = simularApi({
+      [`GET /api/ofertas/mias/${MI_OFERTA.id}`]: { body: MI_OFERTA },
+      [`GET /api/inscripciones/oferta/${MI_OFERTA.id}`]: () => ({
+        body: [candidato('a', 'Ana', {
+          estado: 'completada',
+          terminada: true,
+          valoracion: valorada ? { puntuacion: 5, comentario: 'Gran colaboración' } : null,
+        })],
+      }),
+      'PATCH /api/inscripciones/a/valorar': (cuerpo) => {
+        valorada = true
+        return { body: cuerpo }
+      },
+    })
+    abrir()
+
+    await userEvent.click(await screen.findByRole('tab', { name: 'Finalizados 1' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Valorar con palmeras' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar valoración' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Selecciona entre 1 y 5 palmeras')
+
+    await userEvent.click(screen.getByRole('radio', { name: '5 palmeras' }))
+    await userEvent.type(screen.getByPlaceholderText('Comentario opcional'), 'Gran colaboración')
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar valoración' }))
+
+    expect(llamadas.find((llamada) => llamada.metodo === 'PATCH')?.cuerpo).toEqual({
+      puntuacion: 5,
+      comentario: 'Gran colaboración',
+    })
+    expect(await screen.findByText('Valoración enviada: 🌴🌴🌴🌴🌴')).toBeInTheDocument()
+  })
 })

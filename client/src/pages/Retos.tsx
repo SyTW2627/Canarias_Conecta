@@ -27,8 +27,8 @@ type RetosProps = {
   onCerrarSesion: () => void
 }
 
-async function pedir<T>(url: string, signal: AbortSignal): Promise<T> {
-  const res = await fetch(url, { headers: cabecerasConSesion(), signal })
+async function pedir<T>(solicitud: Promise<Response>): Promise<T> {
+  const res = await solicitud
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.message ?? 'No se pudieron cargar los datos')
   return data as T
@@ -84,7 +84,12 @@ function MisRetos() {
 
   useEffect(() => {
     const controlador = new AbortController()
-    pedir<RespuestaLogros>('/api/gamificacion/logros', controlador.signal)
+    pedir<RespuestaLogros>(
+      fetch('/api/gamificacion/logros', {
+        headers: cabecerasConSesion(),
+        signal: controlador.signal,
+      }),
+    )
       .then(setDatos)
       .catch((errorCarga) => {
         if (!controlador.signal.aborted) setError(mensajeDeError(errorCarga))
@@ -116,11 +121,20 @@ function Ranking() {
   const [isla, setIsla] = useState('')
   const [datos, setDatos] = useState<RespuestaRanking | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const consulta = `mes=${mes}${isla ? `&isla=${isla}` : ''}`
 
   useEffect(() => {
     const controlador = new AbortController()
-    pedir<RespuestaRanking>(`/api/gamificacion/ranking?${consulta}`, controlador.signal)
+    const parametros = new URLSearchParams({ mes })
+    if (isla) parametros.set('isla', isla)
+    const url = new URL('/api/gamificacion/ranking', window.location.origin)
+    url.search = parametros.toString()
+
+    pedir<RespuestaRanking>(
+      fetch(`${url.pathname}${url.search}`, {
+        headers: cabecerasConSesion(),
+        signal: controlador.signal,
+      }),
+    )
       .then((respuesta) => {
         setDatos(respuesta)
         setError(null)
@@ -129,7 +143,7 @@ function Ranking() {
         if (!controlador.signal.aborted) setError(mensajeDeError(errorCarga))
       })
     return () => controlador.abort()
-  }, [consulta])
+  }, [mes, isla])
 
   // Mientras llega la respuesta del nuevo filtro se mantiene la anterior
   const actual = datos && datos.mes === mes && (datos.isla ?? '') === isla ? datos : null

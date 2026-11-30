@@ -123,7 +123,7 @@ npm run dev                 # web en http://localhost:5173
 | `PORT` | Puerto de la API (por defecto `3000`) |
 | `MONGODB_URI` | Conexión a MongoDB |
 | `JWT_SECRET` | Firma de las sesiones. En producción, una cadena aleatoria larga |
-| `CLIENT_URL` | URL de la web, para los enlaces de los correos |
+| `CLIENT_URL` | URL de la web: origen permitido por CORS y base de los enlaces de correo |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Correo saliente. Sin `SMTP_HOST`, los correos se muestran en la consola del servidor |
 
 ### Problemas habituales

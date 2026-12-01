@@ -107,7 +107,7 @@ npm run dev                 # web en http://localhost:5173
 
 ### Usuarios de ejemplo
 
-`npm run seed` crea estas cuentas, todas con la contraseña `Ejemplo123`:
+`npm run seed` crea estas cuentas, todas con la contraseña de `SEED_PASSWORD` (`Ejemplo123` en `.env.example`):
 
 | Rol | Email |
 |---|---|
@@ -123,6 +123,7 @@ npm run dev                 # web en http://localhost:5173
 | `PORT` | Puerto de la API (por defecto `3000`) |
 | `MONGODB_URI` | Conexión a MongoDB |
 | `JWT_SECRET` | Firma de las sesiones. En producción, una cadena aleatoria larga |
+| `SEED_PASSWORD` | Contraseña de los usuarios de ejemplo que crea `npm run seed` |
 | `CLIENT_URL` | URL de la web: origen permitido por CORS y base de los enlaces de correo |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | Correo saliente. Sin `SMTP_HOST`, los correos se muestran en la consola del servidor |
 

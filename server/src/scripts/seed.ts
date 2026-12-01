@@ -747,8 +747,13 @@ function fechaDesdeHoy(dias: number): Date {
   return fecha
 }
 
-// Contrasena comun para todos los usuarios de ejemplo (solo desarrollo)
-const PASSWORD_EJEMPLO = 'joMhCMFEzChO8PKk'
+// Contrasena comun para todos los usuarios de ejemplo (solo desarrollo).
+// Se lee de SEED_PASSWORD para no dejar credenciales escritas en el codigo
+function passwordEjemplo(): string {
+  const password = process.env.SEED_PASSWORD
+  if (!password) throw new Error('Falta la variable SEED_PASSWORD')
+  return password
+}
 
 async function seedOfertas(): Promise<void> {
   const categorias = await Categoria.find()
@@ -843,9 +848,9 @@ async function seedEmpleos(): Promise<void> {
 }
 
 async function seed(): Promise<void> {
+  const password = await bcrypt.hash(passwordEjemplo(), 10)
   await connectDB()
   await prepararBaseDeDatos()
-  const password = await bcrypt.hash(PASSWORD_EJEMPLO, 10)
 
   // upsert por email: ejecutar el seed varias veces no duplica usuarios
   for (const ejemplo of EJEMPLOS) {

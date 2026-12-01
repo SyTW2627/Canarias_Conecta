@@ -989,6 +989,13 @@ describe('eliminarOferta', () => {
     expect(res.body).toEqual({ message: 'La oferta no existe o no es tuya' })
   })
 
+  it('responde 404 si la oferta desaparece antes de borrarla', async () => {
+    const { borrarInscripciones } = simular({ turnos: [] }, 0)
+    const res = await eliminar(nuevoId().toString())
+    expect(res.statusCode).toBe(404)
+    expect(borrarInscripciones).not.toHaveBeenCalled()
+  })
+
   it('responde 500 si falla la base de datos', async () => {
     vi.spyOn(Oferta, 'findOne').mockReturnValue(consulta(errorBd()) as never)
 

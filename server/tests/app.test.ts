@@ -95,6 +95,36 @@ describe('app', () => {
     }
   })
 
+  it('atiende sin CORS las peticiones sin origen y usa localhost:5173 si falta CLIENT_URL', async () => {
+    const clienteUrl = process.env.CLIENT_URL
+    const servidor = app.listen(0)
+    await new Promise<void>((resolve) => servidor.once('listening', resolve))
+    const direccion = servidor.address()
+    if (!direccion || typeof direccion === 'string') throw new Error('No se pudo preparar la prueba de CORS')
+    const url = `http://127.0.0.1:${direccion.port}/api/health`
+    db.dbStatus.mockReturnValue('conectado')
+
+    try {
+      const sinOrigen = await fetch(url)
+      expect(sinOrigen.status).toBe(200)
+      expect(sinOrigen.headers.get('access-control-allow-origin')).toBeNull()
+
+      delete process.env.CLIENT_URL
+      const porDefecto = await fetch(url, { headers: { Origin: 'http://localhost:5173' } })
+      expect(porDefecto.headers.get('access-control-allow-origin')).toBe('http://localhost:5173')
+
+      process.env.CLIENT_URL = 'no es una url'
+      const invalida = await fetch(url, { headers: { Origin: 'http://localhost:5173' } })
+      expect(invalida.status).toBe(500)
+      expect(console.error).toHaveBeenCalledWith('Error no controlado:', expect.any(Error))
+    } finally {
+      process.env.CLIENT_URL = clienteUrl
+      await new Promise<void>((resolve, reject) => {
+        servidor.close((error) => error ? reject(error) : resolve())
+      })
+    }
+  })
+
   it('no anuncia que el servidor usa Express', () => {
     expect(app.get('x-powered-by')).toBe(false)
   })

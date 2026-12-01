@@ -108,6 +108,38 @@ describe('getVoluntariosRecomendados', () => {
     }
   })
 
+  it('busca solo por intereses y disponibilidad en ofertas online y tolera perfiles incompletos', async () => {
+    const oferta = ofertaPropia({ modalidad: 'online', ubicacion: null })
+    simularOferta(oferta)
+    vi.spyOn(Inscripcion, 'distinct').mockReturnValue(consulta([]) as never)
+    const sinPerfil = { id: nuevoId().toString(), nombre: 'eva', voluntario: undefined }
+    const buscar = vi.spyOn(User, 'find').mockReturnValue(consulta([sinPerfil]) as never)
+    const invitados = vi.spyOn(Notificacion, 'distinct').mockReturnValue(consulta([]) as never)
+
+    const res = crearRes()
+    await getVoluntariosRecomendados(crearReq({ usuario: sesion, params: { id: oferta.id } }), res)
+
+    expect(res.statusCode).toBe(200)
+    expect((buscar.mock.calls[0][0] as unknown as { $or: unknown[] }).$or).toHaveLength(2)
+    const cuerpo = res.body as { recomendaciones: unknown[] }
+    expect(cuerpo.recomendaciones.length).toBeLessThanOrEqual(1)
+    if (cuerpo.recomendaciones.length === 0) expect(invitados).not.toHaveBeenCalled()
+  })
+
+  it('no consulta invitaciones si no hay voluntarios recomendados', async () => {
+    const oferta = ofertaPropia()
+    simularOferta(oferta)
+    vi.spyOn(Inscripcion, 'distinct').mockReturnValue(consulta([]) as never)
+    vi.spyOn(User, 'find').mockReturnValue(consulta([]) as never)
+    const invitados = vi.spyOn(Notificacion, 'distinct')
+
+    const res = crearRes()
+    await getVoluntariosRecomendados(crearReq({ usuario: sesion, params: { id: oferta.id } }), res)
+
+    expect(res.body).toMatchObject({ recomendaciones: [] })
+    expect(invitados).not.toHaveBeenCalled()
+  })
+
   it('responde 500 si falla la base de datos', async () => {
     simularOferta(errorBd())
     const res = crearRes()
@@ -191,6 +223,23 @@ describe('invitarVoluntario', () => {
     const res = crearRes()
     await invitarVoluntario(peticion(oferta.id, { voluntarioId: nuevoId().toString() }), res)
     expect(res.statusCode).toBe(409)
+  })
+
+  it('rechaza un cuerpo vacio o un mensaje que no es texto', async () => {
+    const { oferta, crear } = preparar()
+    for (const body of [undefined, { voluntarioId: nuevoId().toString(), mensaje: 7 }]) {
+      const res = crearRes()
+      await invitarVoluntario(peticion(oferta.id, body), res)
+      expect(res.statusCode).toBe(400)
+    }
+    expect(crear).not.toHaveBeenCalled()
+  })
+
+  it('responde 404 si la oferta no existe o no es del ofertante', async () => {
+    simularOferta(null)
+    const res = crearRes()
+    await invitarVoluntario(peticion(nuevoId().toString(), { voluntarioId: nuevoId().toString() }), res)
+    expect(res.statusCode).toBe(404)
   })
 
   it('responde 500 si no se puede guardar la notificacion', async () => {

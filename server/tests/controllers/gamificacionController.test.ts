@@ -144,6 +144,16 @@ describe('getRanking', () => {
     })
   })
 
+  it('usa un nombre generico si el voluntario ya no existe', async () => {
+    const { buscarUsuarios } = simular([{ _id: nuevoId(), horas: 4, colaboraciones: 1 }])
+    buscarUsuarios.mockReturnValue(consulta([]) as never)
+    const res = crearRes()
+
+    await getRanking(crearReq({ usuario: voluntario }), res)
+
+    expect(res.body).toMatchObject({ ranking: [{ nombre: 'Voluntario', avatarUrl: null }] })
+  })
+
   it(`muestra como mucho ${RANKING_MAX} y da la posicion de quien queda fuera`, async () => {
     const yo = new Types.ObjectId(voluntario.id)
     const filas = Array.from({ length: RANKING_MAX + 2 }, (_, indice) => ({

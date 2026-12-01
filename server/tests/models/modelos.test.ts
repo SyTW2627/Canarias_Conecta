@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { Inscripcion } from '../../src/models/Inscripcion.js'
 import { Notificacion } from '../../src/models/Notificacion.js'
 import { Oferta, construirTextoBusqueda, normalizarTexto } from '../../src/models/Oferta.js'
+import { OfertaEmpleo } from '../../src/models/OfertaEmpleo.js'
 import { SolicitudAyuda } from '../../src/models/SolicitudAyuda.js'
 import { Token } from '../../src/models/Token.js'
 import { User } from '../../src/models/User.js'
@@ -346,5 +347,28 @@ describe('Modelo SolicitudAyuda', () => {
     expect(Object.keys(error?.errors ?? {})).toEqual(
       expect.arrayContaining(['nombreContacto', 'emailContacto', 'isla', 'descripcion', 'urgencia'])
     )
+  })
+})
+
+describe('OfertaEmpleo', () => {
+  function ofertaEmpleo(datos: Record<string, unknown> = {}) {
+    return new OfertaEmpleo({
+      ofertanteId: nuevoId(),
+      titulo: 'Auxiliar',
+      descripcion: 'Puesto de auxiliar',
+      tipoContrato: 'temporal',
+      jornada: 'completa',
+      modalidad: 'presencial',
+      textoBusqueda: 'auxiliar',
+      ...datos
+    })
+  }
+
+  it('exige la ubicacion salvo en las ofertas online', async () => {
+    const presencial = await validar(ofertaEmpleo())
+    expect(presencial?.errors).toHaveProperty('ubicacion')
+
+    expect(await validar(ofertaEmpleo({ modalidad: 'online' }))).toBeUndefined()
+    expect(await validar(ofertaEmpleo({ ubicacion: { isla: 'tenerife', municipio: 'Adeje' } }))).toBeUndefined()
   })
 })

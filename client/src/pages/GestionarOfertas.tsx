@@ -86,7 +86,8 @@ function GestionarOfertas({ usuario, onCerrarSesion }: GestionarOfertasProps) {
       }
     }
 
-    cargarMisOfertas()
+    // cargarMisOfertas() captura sus errores: no hay nada que esperar
+    void cargarMisOfertas()
     return () => controlador.abort()
   }, [recargas])
 

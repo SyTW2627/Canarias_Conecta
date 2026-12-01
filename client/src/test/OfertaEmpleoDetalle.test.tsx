@@ -5,7 +5,7 @@
  */
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import OfertaEmpleoDetalle from '../pages/OfertaEmpleoDetalle.tsx'
 import type { CandidaturaRecibida, OfertaEmpleo } from '../empleo.ts'
 import { OFERTANTE, VOLUNTARIO, dia, simularApi } from './api.ts'
@@ -208,5 +208,157 @@ describe('OfertaEmpleoDetalle (entidad)', () => {
     expect(await screen.findByRole('heading', { name: 'Educador/a social' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: /Candidaturas/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Postularme' })).not.toBeInTheDocument()
+  })
+})
+
+describe('OfertaEmpleoDetalle: casos limite', () => {
+  function recibida(datos: Partial<CandidaturaRecibida> = {}): CandidaturaRecibida {
+    return {
+      id: 'c1',
+      estado: 'pendiente',
+      mensaje: null,
+      fechaCandidatura: '2026-11-20T10:00:00.000Z',
+      fechaResolucion: null,
+      candidato: {
+        id: 'v1',
+        nombre: 'Laura',
+        avatarUrl: null,
+        isla: null,
+        municipio: null,
+        biografia: null,
+        intereses: [],
+        habilidades: [],
+        idiomas: [],
+        acreditaciones: [],
+        estadisticas: { horasTotales: 0, colaboraciones: 0, valoracionMedia: 0, numValoraciones: 0 },
+        email: null,
+        telefono: null,
+      },
+      ...datos,
+    }
+  }
+
+  const propia = (candidaturas: CandidaturaRecibida[], estado = 'publicada') => ({
+    'GET /api/empleo/e1/candidaturas': {
+      body: { oferta: { ...OFERTA, estado, candidaturas: 1, candidaturasPendientes: 1 }, candidaturas },
+    },
+  })
+
+  it('una oferta online sin categorias, plazo ni requisitos; sin mensaje no lo envia', async () => {
+    const llamadas = simularApi({
+      'GET /api/empleo/e1': {
+        body: {
+          ...OFERTA,
+          categorias: [],
+          modalidad: 'online',
+          ubicacion: null,
+          salario: '20.000 € brutos/año',
+          requisitos: null,
+          fechaLimite: null,
+        },
+      },
+      // Si fallan sus candidaturas, se trata como si no tuviera ninguna
+      'GET /api/empleo/candidaturas/mias': { status: 500, body: {} },
+      'POST /api/empleo/e1/candidaturas': { status: 201, body: { id: 'c1', estado: 'pendiente' } },
+    })
+    renderDetalle()
+
+    expect(await screen.findByText('Online')).toBeInTheDocument()
+    expect(screen.getByText('Abierto')).toBeInTheDocument()
+    expect(screen.getByText('20.000 € brutos/año')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Requisitos' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Educación')).not.toBeInTheDocument()
+
+    await userEvent.type(screen.getByLabelText('Mensaje para la entidad (opcional)'), '   ')
+    await userEvent.click(screen.getByRole('button', { name: 'Postularme' }))
+
+    expect(await screen.findByText(/Candidatura enviada/)).toBeInTheDocument()
+    expect(llamadas).toContainEqual({ metodo: 'POST', ruta: '/api/empleo/e1/candidaturas', cuerpo: {} })
+  })
+
+  it('avisa si no se puede enviar la candidatura', async () => {
+    simularApi({
+      'GET /api/empleo/e1': { body: OFERTA },
+      'GET /api/empleo/candidaturas/mias': { body: [] },
+      'POST /api/empleo/e1/candidaturas': { status: 409, body: { message: 'Ya te has postulado a esta oferta' } },
+    })
+    renderDetalle()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Postularme' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Ya te has postulado a esta oferta')
+    expect(screen.getByRole('button', { name: 'Postularme' })).toBeEnabled()
+  })
+
+  it('la entidad ve el error si falla la carga de su oferta', async () => {
+    simularApi({ 'GET /api/empleo/e1/candidaturas': { status: 500, body: { message: 'No se pudieron cargar las candidaturas' } } })
+    renderDetalle(OFERTANTE)
+
+    expect(await screen.findByText('No se pudieron cargar las candidaturas')).toBeInTheDocument()
+  })
+
+  it('si no es suya y tampoco esta publicada muestra el error', async () => {
+    simularApi({
+      'GET /api/empleo/e1/candidaturas': { status: 404, body: { message: 'La oferta de empleo no existe o no es tuya' } },
+      'GET /api/empleo/e1': { status: 404, body: { message: 'La oferta de empleo no existe o ya no está disponible' } },
+    })
+    renderDetalle(OFERTANTE)
+
+    expect(await screen.findByText('La oferta de empleo no existe o ya no está disponible')).toBeInTheDocument()
+  })
+
+  it('un perfil sin ubicacion ni valoraciones, con biografia e intereses, en una oferta cerrada', async () => {
+    simularApi(
+      propia(
+        [
+          recibida({
+            candidato: {
+              ...recibida().candidato,
+              biografia: 'Me gusta ayudar',
+              intereses: [{ id: 'c1', nombre: 'Educación' }],
+            },
+          }),
+          recibida({
+            id: 'c2',
+            estado: 'descartada',
+            candidato: { ...recibida().candidato, id: 'v2', nombre: 'Pedro', isla: 'lanzarote' },
+          }),
+        ],
+        'cerrada',
+      ),
+    )
+    renderDetalle(OFERTANTE)
+
+    const laura = (await screen.findByRole('heading', { name: 'Laura' })).closest('li')!
+    expect(screen.getByText('Esta oferta está cerrada: ya no admite candidaturas.')).toBeInTheDocument()
+    expect(within(laura).getByText(/Sin ubicación/)).toBeInTheDocument()
+    expect(within(laura).getByText('Sin valoraciones')).toBeInTheDocument()
+    expect(within(laura).getByText('Me gusta ayudar')).toBeInTheDocument()
+    expect(within(laura).getByText('Educación')).toBeInTheDocument()
+    expect(within(laura).queryByText('Habilidades')).not.toBeInTheDocument()
+
+    const pedro = screen.getByRole('heading', { name: 'Pedro' }).closest('li')!
+    expect(within(pedro).getByText(/^Lanzarote/)).toBeInTheDocument()
+    // Una descartada ya no tiene acciones
+    expect(within(pedro).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('no descarta sin confirmar y avisa si falla la decision', async () => {
+    const llamadas = simularApi({
+      ...propia([recibida()]),
+      'PATCH /api/empleo/candidaturas/c1': {
+        status: 409,
+        body: { message: 'Esta candidatura ya no se puede cambiar a ese estado' },
+      },
+    })
+    const confirmar = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    renderDetalle(OFERTANTE)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Descartar' }))
+    expect(llamadas.some((llamada) => llamada.metodo === 'PATCH')).toBe(false)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Descartar' }))
+    expect(confirmar).toHaveBeenCalledWith('¿Descartar esta candidatura?')
+    expect(await screen.findByRole('alert')).toHaveTextContent('Esta candidatura ya no se puede cambiar a ese estado')
   })
 })

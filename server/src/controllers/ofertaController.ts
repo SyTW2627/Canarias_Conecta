@@ -94,10 +94,9 @@ function urlImagen(id: Types.ObjectId): string {
 }
 
 // Por defecto, primero las que tienen el turno mas cercano
-function consultarOfertas(
-  filtro: QueryFilter<OfertaDoc>,
-  orden: Record<string, 1 | -1> = { 'turnos.fecha': 1 }
-) {
+const ORDEN_POR_TURNO: Record<string, 1 | -1> = { 'turnos.fecha': 1 }
+
+function consultarOfertas(filtro: QueryFilter<OfertaDoc>, orden = ORDEN_POR_TURNO) {
   return Oferta.find(filtro)
     .sort(orden)
     .maxTimeMS(CONSULTA_MAX_MS)

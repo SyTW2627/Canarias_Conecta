@@ -53,10 +53,9 @@ type DatosPoblados = {
 }
 
 // Por defecto, primero las publicadas mas recientemente
-function consultarEmpleos(
-  filtro: QueryFilter<OfertaEmpleoDoc>,
-  orden: Record<string, 1 | -1> = { fechaPublicacion: -1 }
-) {
+const ORDEN_RECIENTES: Record<string, 1 | -1> = { fechaPublicacion: -1 }
+
+function consultarEmpleos(filtro: QueryFilter<OfertaEmpleoDoc>, orden = ORDEN_RECIENTES) {
   return OfertaEmpleo.find(filtro)
     .sort(orden)
     .maxTimeMS(CONSULTA_MAX_MS)

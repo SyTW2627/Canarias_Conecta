@@ -321,3 +321,237 @@ describe('Empleo (entidad)', () => {
     expect(llamadas).toContainEqual({ metodo: 'PATCH', ruta: '/api/empleo/e1/cerrar', cuerpo: undefined })
   })
 })
+
+describe('Empleo (voluntario): busqueda y errores', () => {
+  it('busca por texto e isla, y limpia los filtros', async () => {
+    simularApi({ 'GET /api/empleo': pagina([]) })
+    render(<Empleo usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+
+    await userEvent.type(screen.getByRole('searchbox'), 'educador')
+    await userEvent.selectOptions(screen.getByLabelText('Isla'), 'tenerife')
+
+    expect(await screen.findByText('No hay ofertas de empleo con esos filtros.')).toBeInTheDocument()
+    await vi.waitFor(() => expect(urlsPedidas()).toContain('/api/empleo?q=educador&isla=tenerife'))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Limpiar filtros' }))
+
+    expect(screen.getByRole('searchbox')).toHaveValue('')
+    expect(screen.getByLabelText('Isla')).toHaveValue('')
+    expect(screen.queryByRole('button', { name: 'Limpiar filtros' })).not.toBeInTheDocument()
+  })
+
+  it('una oferta con plazo, una vacante y sin salario', async () => {
+    simularApi({
+      'GET /api/empleo': pagina([
+        empleo({ vacantes: 1, salario: null, fechaLimite: '2026-12-15T00:00:00.000Z', modalidad: 'mixta' }),
+      ]),
+    })
+    render(<Empleo usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+
+    const tarjeta = (await screen.findByText('Educador/a social')).closest('article')!
+    expect(screen.getByText('1 oferta de empleo')).toBeInTheDocument()
+    expect(within(tarjeta).getByText('1 vacante')).toBeInTheDocument()
+    expect(within(tarjeta).getByText(/^Hasta el 15/)).toBeInTheDocument()
+    expect(within(tarjeta).getByText('La Laguna, Tenerife · Mixta')).toBeInTheDocument()
+    expect(within(tarjeta).queryByText('Salario')).not.toBeInTheDocument()
+  })
+
+  it('muestra el error del servidor al cargar el catalogo', async () => {
+    simularApi({ 'GET /api/empleo': { status: 500, body: { message: 'Error al buscar las ofertas de empleo' } } })
+    render(<Empleo usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+
+    expect(await screen.findByText('Error al buscar las ofertas de empleo')).toBeInTheDocument()
+  })
+
+  it('sin conexion muestra un error generico', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      throw new TypeError('Failed to fetch')
+    }))
+    render(<Empleo usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+
+    expect(await screen.findByText('No se pudo conectar con el servidor')).toBeInTheDocument()
+  })
+
+  it('muestra el error al cargar sus candidaturas y vuelve a las ofertas', async () => {
+    simularApi({
+      'GET /api/empleo': pagina([]),
+      'GET /api/empleo/candidaturas/mias': { status: 500, body: {} },
+    })
+    render(<Empleo usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Mis candidaturas' }))
+    expect(await screen.findByText('No se pudo completar la acción')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Ofertas de empleo' }))
+    expect(screen.getByRole('tab', { name: 'Ofertas de empleo' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByText('Todavía no hay ofertas de empleo publicadas.')).toBeInTheDocument()
+  })
+
+  it('no retira sin confirmar y avisa si falla la retirada', async () => {
+    const llamadas = simularApi({
+      'GET /api/empleo': pagina([]),
+      'GET /api/empleo/candidaturas/mias': {
+        body: [
+          candidatura({
+            estado: 'preseleccionada',
+            modalidad: 'presencial',
+            ubicacion: { isla: 'gran_canaria', municipio: 'Telde' },
+            ofertaAbierta: false,
+          }),
+        ],
+      },
+      'PATCH /api/empleo/candidaturas/c1/retirar': {
+        status: 409,
+        body: { message: 'Esta candidatura ya no se puede retirar' },
+      },
+    })
+    const confirmar = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    render(<Empleo usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Mis candidaturas' }))
+    const fila = (await screen.findByRole('link', { name: 'Educador/a social' })).closest('li')!
+    expect(within(fila).getByText(/Telde, Gran Canaria/)).toBeInTheDocument()
+    expect(within(fila).getByText(/La oferta ya no admite candidaturas/)).toBeInTheDocument()
+
+    await userEvent.click(within(fila).getByRole('button', { name: 'Retirar' }))
+    expect(llamadas.some((llamada) => llamada.metodo === 'PATCH')).toBe(false)
+
+    await userEvent.click(within(fila).getByRole('button', { name: 'Retirar' }))
+    expect(confirmar).toHaveBeenCalledTimes(2)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Esta candidatura ya no se puede retirar')
+  })
+})
+
+describe('Empleo (entidad): errores y casos limite', () => {
+  const mia = (datos: Partial<MiOfertaEmpleo> = {}): MiOfertaEmpleo => ({
+    ...empleo(),
+    estado: 'publicada',
+    candidaturas: 1,
+    candidaturasPendientes: 0,
+    ...datos,
+  })
+
+  it('una sola oferta, con una candidatura y el plazo terminado', async () => {
+    simularApi({
+      'GET /api/empleo/mias': { body: [mia({ abierta: false, fechaLimite: '2026-11-15T00:00:00.000Z' })] },
+    })
+    render(<Empleo usuario={OFERTANTE} onCerrarSesion={sinSesion} />)
+
+    const fila = (await screen.findByRole('heading', { name: 'Educador/a social' })).closest('li')!
+    expect(screen.getByText('1 oferta')).toBeInTheDocument()
+    expect(within(fila).getByText(/1 candidatura · Plazo hasta el 15/)).toBeInTheDocument()
+    expect(within(fila).getByText('Plazo terminado')).toBeInTheDocument()
+    expect(within(fila).queryByText(/sin revisar/)).not.toBeInTheDocument()
+  })
+
+  it('muestra el error al cargar sus ofertas', async () => {
+    simularApi({ 'GET /api/empleo/mias': { status: 500, body: { message: 'Error al obtener tus ofertas de empleo' } } })
+    render(<Empleo usuario={OFERTANTE} onCerrarSesion={sinSesion} />)
+
+    expect(await screen.findByText('Error al obtener tus ofertas de empleo')).toBeInTheDocument()
+  })
+
+  it('no cierra sin confirmar y avisa si falla el cierre', async () => {
+    const llamadas = simularApi({
+      'GET /api/empleo/mias': { body: [mia()] },
+      'PATCH /api/empleo/e1/cerrar': { status: 409, body: { message: 'La oferta de empleo ya está cerrada' } },
+    })
+    vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    render(<Empleo usuario={OFERTANTE} onCerrarSesion={sinSesion} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Cerrar oferta' }))
+    expect(llamadas.some((llamada) => llamada.metodo === 'PATCH')).toBe(false)
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cerrar oferta' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('La oferta de empleo ya está cerrada')
+  })
+
+  it('muestra el error del servidor al publicar y permite cancelar el formulario', async () => {
+    simularApi({
+      'GET /api/empleo/mias': { body: [] },
+      'GET /api/categorias': { status: 500, body: {} },
+      'POST /api/empleo': { status: 400, body: { message: 'Los datos de la oferta de empleo no son válidos' } },
+    })
+    render(<Empleo usuario={OFERTANTE} onCerrarSesion={sinSesion} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /Publicar oferta de empleo/ }))
+    await userEvent.type(screen.getByLabelText('Título del puesto *'), 'Monitor/a')
+    await userEvent.type(screen.getByLabelText('Descripción *'), 'Campamentos')
+    await userEvent.selectOptions(screen.getByLabelText('Modalidad *'), 'online')
+    await userEvent.click(screen.getByRole('button', { name: 'Publicar oferta de empleo' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Los datos de la oferta de empleo no son válidos')
+    // Sin categorias del servidor no se muestra el bloque de sector
+    expect(screen.queryByText('Sector')).not.toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByLabelText('Título del puesto *')).not.toBeInTheDocument()
+  })
+
+  it('publica con todos los campos opcionales y permite cerrar el aviso', async () => {
+    const llamadas = simularApi({
+      'GET /api/empleo/mias': { body: [] },
+      'GET /api/categorias': {
+        body: [
+          { id: 'c1', nombre: 'Educación' },
+          { id: 'c2', nombre: 'Social' },
+        ],
+      },
+      'POST /api/empleo': { status: 201, body: { id: 'nueva', estado: 'publicada' } },
+    })
+    render(<Empleo usuario={OFERTANTE} onCerrarSesion={sinSesion} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /Publicar oferta de empleo/ }))
+    await userEvent.type(screen.getByLabelText('Título del puesto *'), '  Monitor/a  ')
+    await userEvent.type(screen.getByLabelText('Descripción *'), 'Campamentos')
+    // Marcar y desmarcar deja solo la segunda
+    await userEvent.click(await screen.findByLabelText('Educación'))
+    await userEvent.click(screen.getByLabelText('Social'))
+    await userEvent.click(screen.getByLabelText('Educación'))
+    await userEvent.type(screen.getByLabelText('Requisitos'), 'Titulo de monitor')
+    await userEvent.selectOptions(screen.getByLabelText('Jornada *'), 'parcial')
+    await userEvent.selectOptions(screen.getByLabelText('Modalidad *'), 'online')
+    await userEvent.type(screen.getByLabelText('Salario'), '900 €/mes')
+    await userEvent.type(screen.getByLabelText('Fecha límite'), '2099-12-31')
+    await userEvent.click(screen.getByRole('button', { name: 'Publicar oferta de empleo' }))
+
+    expect(await screen.findByRole('status')).toHaveTextContent('Oferta de empleo publicada')
+    expect(llamadas.find((llamada) => llamada.metodo === 'POST')?.cuerpo).toEqual({
+      titulo: 'Monitor/a',
+      descripcion: 'Campamentos',
+      categoriaIds: ['c2'],
+      tipoContrato: 'indefinido',
+      jornada: 'parcial',
+      modalidad: 'online',
+      salario: '900 €/mes',
+      requisitos: 'Titulo de monitor',
+      vacantes: 1,
+      fechaLimite: '2099-12-31',
+    })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cerrar aviso' }))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    [{ titulo: '' }, 'El título y la descripción son obligatorios'],
+    [{ vacantes: '0' }, 'Las vacantes deben ser un número entre 1 y 100'],
+    [{ fechaLimite: '2020-01-01' }, 'La fecha límite no puede ser pasada'],
+  ])('valida el formulario antes de enviarlo: %o', async (cambio, mensaje) => {
+    const llamadas = simularApi({ 'GET /api/empleo/mias': { body: [] }, 'GET /api/categorias': { body: [] } })
+    render(<Empleo usuario={OFERTANTE} onCerrarSesion={sinSesion} />)
+
+    await userEvent.click(await screen.findByRole('button', { name: /Publicar oferta de empleo/ }))
+    const valores = { titulo: 'Monitor/a', vacantes: '2', fechaLimite: '', ...cambio }
+    if (valores.titulo) await userEvent.type(screen.getByLabelText('Título del puesto *'), valores.titulo)
+    await userEvent.type(screen.getByLabelText('Descripción *'), 'Campamentos')
+    await userEvent.selectOptions(screen.getByLabelText('Modalidad *'), 'online')
+    await userEvent.clear(screen.getByLabelText('Vacantes *'))
+    await userEvent.type(screen.getByLabelText('Vacantes *'), valores.vacantes)
+    if (valores.fechaLimite) await userEvent.type(screen.getByLabelText('Fecha límite'), valores.fechaLimite)
+    await userEvent.click(screen.getByRole('button', { name: 'Publicar oferta de empleo' }))
+
+    expect(screen.getByRole('alert')).toHaveTextContent(mensaje)
+    expect(llamadas.some((llamada) => llamada.metodo === 'POST')).toBe(false)
+  })
+})

@@ -17,6 +17,8 @@ import empleoRoutes from './routes/empleoRoutes.js'
 import gamificacionRoutes from './routes/gamificacionRoutes.js'
 
 const app = express()
+// No anuncia que el servidor usa Express
+app.disable('x-powered-by')
 
 const opcionesCors: CorsOptions = {
   origin(origin, callback) {

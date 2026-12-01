@@ -190,4 +190,21 @@ describe('Register', () => {
 
     expect(onIrALogin).toHaveBeenCalledOnce()
   })
+
+  it('muestra y oculta las contraseñas y usa un mensaje por defecto si el servidor no explica el error', async () => {
+    simularApi({ 'POST /api/auth/register': { status: 500, body: {} } })
+    abrir()
+
+    const [password] = screen.getAllByLabelText(/contraseña/i, { selector: 'input' })
+    expect(password).toHaveAttribute('type', 'password')
+    await userEvent.click(screen.getByRole('button', { name: 'Mostrar contraseña' }))
+    expect(password).toHaveAttribute('type', 'text')
+    expect(screen.getByRole('button', { name: 'Ocultar contraseña' })).toHaveTextContent('Ocultar')
+    await userEvent.click(screen.getByRole('button', { name: 'Ocultar contraseña' }))
+    expect(password).toHaveAttribute('type', 'password')
+
+    await rellenar()
+    await crear()
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo crear la cuenta')
+  })
 })

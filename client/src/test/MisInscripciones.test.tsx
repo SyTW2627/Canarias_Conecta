@@ -3,9 +3,9 @@
  * Integrantes: Estela Fernandez Trujillo, Airam Prieto Gonzalez, Sergio Gonzalez Sanchez
  * Funcion: Tests de la pantalla Mis inscripciones: estados, lista de espera y cancelacion.
  */
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import MisInscripciones from '../pages/MisInscripciones.tsx'
 import { VOLUNTARIO, dia, simularApi } from './api.ts'
 
@@ -151,5 +151,68 @@ describe('MisInscripciones', () => {
     simularApi({ 'GET /api/inscripciones/mias': { status: 500, body: {} } })
     render(<MisInscripciones usuario={VOLUNTARIO} onCerrarSesion={() => {}} />)
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron cargar las inscripciones')
+  })
+})
+
+describe('MisInscripciones: casos particulares', () => {
+  it('ordena los meses del más reciente al más antiguo con las inscripciones sin fecha al final', async () => {
+    simularApi({
+      'GET /api/inscripciones/mias': {
+        body: [
+          inscripcion({ id: 'a', titulo: 'Sin fecha A', fecha: null, inicio: null }),
+          inscripcion({ id: 'b', titulo: 'Antigua', fecha: '2026-01-10T00:00:00.000Z' }),
+          inscripcion({ id: 'c', titulo: 'Sin fecha B', fecha: null, inicio: null }),
+          inscripcion({ id: 'd', titulo: 'Reciente', fecha: '2026-06-10T00:00:00.000Z' }),
+        ],
+      },
+    })
+    abrir()
+
+    await screen.findByText('Reciente')
+    const titulos = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent)
+    expect(titulos.indexOf('Reciente')).toBeLessThan(titulos.indexOf('Antigua'))
+    expect(titulos.indexOf('Antigua')).toBeLessThan(titulos.indexOf('Sin fecha A'))
+  })
+
+  it('pide confirmación para salir de la lista de espera y avisa sin conexión', async () => {
+    simularApi({
+      'GET /api/inscripciones/mias': { body: [inscripcion({ estado: 'en_espera', posicionEspera: 2 })] },
+    })
+    abrir()
+
+    await userEvent.click(await screen.findByRole('button', { name: /Salir de la lista|Cancelar inscripción/ }))
+    expect(screen.getByText('¿Seguro que quieres salir de la lista de espera?')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^Sí/ }))
+    expect(await screen.findByText('No se pudo conectar con el servidor')).toBeInTheDocument()
+  })
+
+  it('usa el mensaje por defecto si cancelar falla sin explicación', async () => {
+    simularApi({
+      'GET /api/inscripciones/mias': { body: [inscripcion()] },
+      'PATCH /api/inscripciones/i1/cancelar': { status: 500, body: {} },
+    })
+    abrir()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Cancelar inscripción' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Sí, cancelar' }))
+    expect(await screen.findByText('No se pudo cancelar la inscripción')).toBeInTheDocument()
+  })
+
+  it('usa el mensaje por defecto si la carga falla con algo que no es un error', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject('sin red')))
+    abrir()
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron cargar las inscripciones')
+  })
+
+  it('no muestra errores si se sale antes de que responda', async () => {
+    vi.stubGlobal('fetch', vi.fn((_url: string, { signal }: RequestInit = {}) =>
+      new Promise((_resolver, rechazar) => {
+        signal?.addEventListener('abort', () => rechazar(new DOMException('Cancelada', 'AbortError')))
+      }),
+    ))
+    const { unmount } = render(<MisInscripciones usuario={VOLUNTARIO} onCerrarSesion={() => {}} />)
+    unmount()
+    await act(async () => {})
+    expect(fetch).toHaveBeenCalled()
   })
 })

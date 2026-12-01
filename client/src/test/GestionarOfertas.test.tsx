@@ -3,7 +3,7 @@
  * Integrantes: Estela Fernandez Trujillo, Airam Prieto Gonzalez, Sergio Gonzalez Sanchez
  * Funcion: Tests del panel del ofertante: estados de sus ofertas, plazas, cerrar, eliminar y acceso a publicar.
  */
-import { render, screen, within } from '@testing-library/react'
+import { act, cleanup as unmountAll, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import GestionarOfertas from '../pages/GestionarOfertas.tsx'
@@ -181,5 +181,63 @@ describe('GestionarOfertas', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Cerrar aviso' }))
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+})
+
+describe('GestionarOfertas: errores y ofertas online', () => {
+  it('usa mensajes por defecto si el listado o una acción fallan sin explicación', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    simularApi({
+      'GET /api/categorias': { body: [] },
+      'GET /api/ofertas/mias': {
+        body: [miOferta('a', 'Online', [turno('t1', 2, 0, 0)], { modalidad: 'online', ubicacion: undefined })],
+      },
+      'PATCH /api/ofertas/a/cerrar': { status: 500, body: {} },
+      'DELETE /api/ofertas/a': { status: 500, body: {} },
+    })
+    abrir()
+
+    const online = await fila('Online')
+    expect(within(online).getByText(/^Online · /)).toBeInTheDocument()
+    expect(within(online).getByText(/0 de 0 plazas ocupadas/)).toBeInTheDocument()
+
+    await userEvent.click(within(online).getByRole('button', { name: 'Cerrar oferta' }))
+    expect(await screen.findByText('No se pudo cerrar la oferta')).toBeInTheDocument()
+    await userEvent.click(within(await fila('Online')).getByRole('button', { name: 'Eliminar' }))
+    expect(await screen.findByText('No se pudo eliminar la oferta')).toBeInTheDocument()
+  })
+
+  it('avisa si no hay conexión al cargar o al ejecutar una acción', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    simularApi({ 'GET /api/categorias': { body: [] }, 'GET /api/ofertas/mias': { status: 500, body: {} } })
+    const { unmount } = render(<GestionarOfertas usuario={OFERTANTE} onCerrarSesion={() => {}} />)
+    expect(await screen.findByText('No se pudieron cargar tus ofertas')).toBeInTheDocument()
+    unmount()
+
+    simularApi({
+      'GET /api/categorias': { body: [] },
+      'GET /api/ofertas/mias': { body: [miOferta('a', 'Activa', [turno('t1', 2, 1)])] },
+    })
+    abrir()
+    // La ruta de cerrar no esta simulada: fetch falla como sin conexion
+    await userEvent.click(within(await fila('Activa')).getByRole('button', { name: 'Cerrar oferta' }))
+    expect(await screen.findByText('No se pudo conectar con el servidor')).toBeInTheDocument()
+    unmountAll()
+
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))))
+    abrir()
+    expect(await screen.findAllByText('No se pudo conectar con el servidor')).not.toHaveLength(0)
+  })
+
+  it('no muestra errores si se sale antes de que responda', async () => {
+    vi.stubGlobal('fetch', vi.fn((_url: string, { signal }: RequestInit = {}) =>
+      new Promise((_resolver, rechazar) => {
+        signal?.addEventListener('abort', () => rechazar(new DOMException('Cancelada', 'AbortError')))
+      }),
+    ))
+    const { unmount } = render(<GestionarOfertas usuario={OFERTANTE} onCerrarSesion={() => {}} />)
+    unmount()
+    await act(async () => {})
+    expect(fetch).toHaveBeenCalled()
   })
 })

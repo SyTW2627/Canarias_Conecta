@@ -3,7 +3,7 @@
  * Integrantes: Estela Fernandez Trujillo, Airam Prieto Gonzalez, Sergio Gonzalez Sanchez
  * Funcion: Tests de la pantalla de retos: progreso de cada reto y ranking mensual con sus filtros.
  */
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import Retos from '../pages/Retos.tsx'
@@ -226,5 +226,19 @@ describe('Retos', () => {
 
     expect(await screen.findByText('No se pudieron cargar tus retos')).toBeInTheDocument()
     expect(await screen.findByText('No se pudo cargar el ranking')).toBeInTheDocument()
+  })
+})
+
+describe('Retos: salir antes de que respondan', () => {
+  it('no muestra errores de logros ni ranking', async () => {
+    vi.stubGlobal('fetch', vi.fn((_url: string, { signal }: RequestInit = {}) =>
+      new Promise((_resolver, rechazar) => {
+        signal?.addEventListener('abort', () => rechazar(new DOMException('Cancelada', 'AbortError')))
+      }),
+    ))
+    const { unmount } = render(<Retos usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+    unmount()
+    await act(async () => {})
+    expect(fetch).toHaveBeenCalled()
   })
 })

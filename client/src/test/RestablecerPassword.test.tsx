@@ -99,3 +99,17 @@ describe('RestablecerPassword', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo conectar con el servidor')
   })
 })
+
+describe('RestablecerPassword: errores sin explicación', () => {
+  it('usa un mensaje por defecto', async () => {
+    simularApi({ 'POST /api/auth/restablecer-password': { status: 500, body: {} } })
+    abrir()
+    const user = userEvent.setup()
+
+    await user.type(screen.getByLabelText('Contraseña nueva'), 'ClaveSegura1')
+    await user.type(screen.getByLabelText('Repite la contraseña'), 'ClaveSegura1')
+    await user.click(screen.getByRole('button', { name: 'Cambiar contraseña' }))
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo cambiar la contraseña')
+  })
+})

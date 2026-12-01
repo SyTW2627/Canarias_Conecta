@@ -3,7 +3,7 @@
  * Integrantes: Estela Fernandez Trujillo, Airam Prieto Gonzalez, Sergio Gonzalez Sanchez
  * Funcion: Tests del detalle de una oferta de empleo: postularse (voluntario) y revisar candidaturas (entidad).
  */
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import OfertaEmpleoDetalle from '../pages/OfertaEmpleoDetalle.tsx'
@@ -360,5 +360,92 @@ describe('OfertaEmpleoDetalle: casos limite', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Descartar' }))
     expect(confirmar).toHaveBeenCalledWith('¿Descartar esta candidatura?')
     expect(await screen.findByRole('alert')).toHaveTextContent('Esta candidatura ya no se puede cambiar a ese estado')
+  })
+})
+
+// fetch cuyas respuestas se dan a mano, en el orden en que se piden
+function fetchManual() {
+  const pendientes: Array<{ url: string; responder: (status: number, body: unknown) => void }> = []
+  vi.stubGlobal('fetch', vi.fn((url: string) => new Promise<Response>((resolver) => {
+    pendientes.push({
+      url,
+      responder: (status, body) => resolver(Response.json(body, { status })),
+    })
+  })))
+  return pendientes
+}
+
+describe('OfertaEmpleoDetalle: respuestas tardías y datos desconocidos', () => {
+  it('muestra el contrato y la jornada tal cual si no los conoce y avisa sin conexión', async () => {
+    simularApi({
+      'GET /api/empleo/e1': { body: { ...OFERTA, tipoContrato: 'beca', jornada: 'flexible' } },
+      'GET /api/empleo/candidaturas/mias': { body: [] },
+    })
+    const { unmount } = render(<OfertaEmpleoDetalle ofertaId="e1" usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+    expect(await screen.findByText('beca')).toBeInTheDocument()
+    expect(screen.getByText('flexible')).toBeInTheDocument()
+    unmount()
+
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('Failed to fetch'))))
+    renderDetalle()
+    expect(await screen.findByText('No se pudo conectar con el servidor')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['responde', 200],
+    ['falla', 500],
+  ])('el voluntario ignora la oferta si sale antes de que %s', async (_caso, status) => {
+    const pendientes = fetchManual()
+    const { unmount } = render(<OfertaEmpleoDetalle ofertaId="e1" usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+    unmount()
+
+    await act(async () => {
+      for (const { url, responder } of pendientes) responder(status, url.endsWith('mias') ? [] : OFERTA)
+    })
+    expect(pendientes).toHaveLength(2)
+  })
+
+  it.each([
+    ['su oferta responde', [[200, { oferta: OFERTA, candidaturas: [] }]]],
+    ['su oferta falla', [[500, {}]]],
+    ['la oferta publica responde', [[404, {}], [200, OFERTA]]],
+    ['la oferta publica falla', [[404, {}], [500, {}]]],
+  ] as const)('la entidad ignora la respuesta si sale antes de que %s', async (_caso, respuestas) => {
+    const pendientes = fetchManual()
+    const { unmount } = render(<OfertaEmpleoDetalle ofertaId="e1" usuario={OFERTANTE} onCerrarSesion={sinSesion} />)
+
+    const delEmpleo = () => pendientes.filter(({ url }) => url.startsWith('/api/empleo'))
+    for (const [indice, [status, body]] of respuestas.entries()) {
+      if (indice === respuestas.length - 1) unmount()
+      await act(async () => delEmpleo()[indice].responder(status, body))
+    }
+    expect(delEmpleo()).toHaveLength(respuestas.length)
+    expect(screen.queryByRole('heading', { name: 'Educador/a social' })).not.toBeInTheDocument()
+  })
+
+  it('muestra la isla del candidato tal cual si no la conoce', async () => {
+    simularApi({
+      'GET /api/empleo/e1/candidaturas': {
+        body: {
+          oferta: { ...OFERTA, estado: 'publicada', candidaturas: 1, candidaturasPendientes: 1 },
+          candidaturas: [{
+            id: 'c1',
+            estado: 'pendiente',
+            mensaje: null,
+            fechaCandidatura: '2026-11-20T10:00:00.000Z',
+            fechaResolucion: null,
+            candidato: {
+              id: 'v1', nombre: 'Laura', avatarUrl: null, isla: 'atlantida', municipio: null, biografia: null,
+              intereses: [], habilidades: [], idiomas: [], acreditaciones: [],
+              estadisticas: { horasTotales: 0, colaboraciones: 0, valoracionMedia: 0, numValoraciones: 0 },
+              email: null, telefono: null,
+            },
+          }],
+        },
+      },
+    })
+    renderDetalle(OFERTANTE)
+
+    expect(await screen.findByText(/^atlantida · Se postuló/)).toBeInTheDocument()
   })
 })

@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import EditarOferta from '../pages/EditarOferta.tsx'
@@ -131,5 +131,52 @@ describe('EditarOferta', () => {
 
     expect(await screen.findByText('Turnos ya realizados')).toBeInTheDocument()
     expect(screen.getAllByLabelText('Fecha')).toHaveLength(1)
+  })
+})
+
+describe('EditarOferta: mensajes por defecto y foto nueva', () => {
+  it('usa mensajes por defecto si la carga o el guardado fallan sin explicación', async () => {
+    simularApi({ 'GET /api/ofertas/mias/of1': { status: 500, body: {} }, 'GET /api/categorias': { body: [] } })
+    const { unmount } = render(<EditarOferta ofertaId="of1" usuario={OFERTANTE} onCerrarSesion={vi.fn()} />)
+    expect(await screen.findByText('No se pudo cargar la oferta')).toBeInTheDocument()
+    unmount()
+
+    simularApi({
+      'GET /api/ofertas/mias/of1': { body: miOferta() },
+      'GET /api/categorias': { body: [{ id: 'c1', nombre: 'Medio ambiente', slug: 'medio-ambiente' }] },
+      'PUT /api/ofertas/of1': { status: 500, body: {} },
+    })
+    abrir()
+    await userEvent.click(await screen.findByRole('button', { name: 'Guardar cambios' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron guardar los cambios')
+  })
+
+  it('envía la foto nueva con los cambios', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }))
+    simularApi({
+      'GET /api/ofertas/mias/of1': { body: miOferta() },
+      'GET /api/categorias': { body: [{ id: 'c1', nombre: 'Medio ambiente', slug: 'medio-ambiente' }] },
+      'PUT /api/ofertas/of1': { body: {} },
+    })
+    abrir()
+    const foto = new File(['png'], 'foto.png', { type: 'image/png' })
+
+    await userEvent.upload(await screen.findByLabelText('Foto de presentación'), foto)
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
+
+    const put = vi.mocked(fetch).mock.calls.find(([, opciones]) => opciones?.method === 'PUT')!
+    expect((put[1]!.body as FormData).get('imagen')).toBeInstanceOf(File)
+  })
+
+  it('no muestra errores si se sale antes de que responda', async () => {
+    vi.stubGlobal('fetch', vi.fn((_url: string, { signal }: RequestInit = {}) =>
+      new Promise((_resolver, rechazar) => {
+        signal?.addEventListener('abort', () => rechazar(new DOMException('Cancelada', 'AbortError')))
+      }),
+    ))
+    const { unmount } = render(<EditarOferta ofertaId="of1" usuario={OFERTANTE} onCerrarSesion={vi.fn()} />)
+    unmount()
+    await act(async () => {})
+    expect(fetch).toHaveBeenCalled()
   })
 })

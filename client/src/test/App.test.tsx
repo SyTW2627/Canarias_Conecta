@@ -1,7 +1,7 @@
 /**
  * Pruebas de integración de la navegación, sesión y pantalla pública de App.
  */
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App.tsx'
@@ -135,6 +135,9 @@ vi.mock('../pages/Empleo.tsx', () => ({
 vi.mock('../pages/OfertaEmpleoDetalle.tsx', () => ({
   default: (props: { ofertaId: string }) => <div data-testid="empleo-detalle-page">{props.ofertaId}</div>,
 }))
+vi.mock('../pages/VoluntariosRecomendados.tsx', () => ({
+  default: (props: { ofertaId: string }) => <div data-testid="recomendados-page">{props.ofertaId}</div>,
+}))
 vi.mock('../pages/Retos.tsx', () => ({
   default: () => <div data-testid="retos-page" />,
 }))
@@ -255,6 +258,7 @@ describe('App', () => {
     ['/gestionar-ofertas/oferta-2/editar', 'ofertante', 'editar-page', 'oferta-2'],
     ['/gestionar-ofertas/oferta-3/candidatos', 'ofertante', 'candidatos-page', 'oferta-3'],
     ['/perfil', 'ofertante', 'organization-profile-page', null],
+    ['/gestionar-ofertas/oferta-4/recomendados', 'ofertante', 'recomendados-page', 'oferta-4'],
   ] as const)('muestra la ruta %s para el rol %s', (path, rol, testId, contenido) => {
     irA(path)
     guardarSesion(rol)
@@ -320,5 +324,127 @@ describe('App', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Actualizar usuario' }))
     expect(JSON.parse(localStorage.getItem('usuario')!)).toMatchObject({ nombre: 'Entidad actualizada' })
+  })
+
+  it('recorre los botones de volver de acceso, registro y recuperación', async () => {
+    irA('/')
+    const user = userEvent.setup()
+    render(<App />)
+
+    await user.click(screen.getByRole('button', { name: 'Registrarse' }))
+    await user.click(screen.getByRole('button', { name: 'Volver' }))
+    await user.click(screen.getByRole('link', { name: 'Iniciar sesión' }))
+    await user.click(screen.getByRole('button', { name: 'Crear cuenta' }))
+    expect(screen.getByTestId('register-page')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Ir a iniciar sesión' }))
+    await user.click(screen.getByRole('button', { name: 'Recuperar' }))
+    await user.click(screen.getByRole('button', { name: 'Volver recuperación' }))
+    expect(screen.getByRole('button', { name: 'Necesito ayuda' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Necesito ayuda' }))
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Iniciar sesión' }))
+    expect(screen.getByTestId('login-page')).toBeInTheDocument()
+  })
+
+  it('desde el enlace de restablecer vuelve al inicio o a recuperar la contraseña', async () => {
+    const user = userEvent.setup()
+    irA('/restablecer-password?token=abc')
+    const sinSesion = render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Recuperación restablecer' }))
+    expect(screen.getByTestId('recover-page')).toBeInTheDocument()
+    sinSesion.unmount()
+
+    irA('/restablecer-password?token=abc')
+    const otraVez = render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Volver restablecer' }))
+    expect(screen.getByRole('button', { name: 'Necesito ayuda' })).toBeInTheDocument()
+    otraVez.unmount()
+
+    // Con sesion, volver lleva a la zona autenticada
+    irA('/restablecer-password?token=abc')
+    guardarSesion()
+    const conSesion = render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Volver restablecer' }))
+    expect(screen.getByTestId('authenticated-home')).toBeInTheDocument()
+    conSesion.unmount()
+
+    // Con sesion, ir a login y volver muestra la portada con el saludo
+    irA('/restablecer-password?token=abc')
+    render(<App />)
+    await user.click(screen.getByRole('button', { name: 'Login restablecer' }))
+    await user.click(screen.getByRole('button', { name: 'Volver' }))
+    expect(screen.getByText('Hola, Laura')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Cerrar sesión' }))
+    expect(screen.getByRole('button', { name: 'Registrarse' })).toBeInTheDocument()
+  })
+
+  it('solo intercepta los clics en enlaces internos que cambian de pantalla', () => {
+    irA('/oportunidades')
+    guardarSesion()
+    render(<App />)
+    const enlaces = document.createElement('div')
+    enlaces.innerHTML = `
+      <a href="/empleo" id="interno">Empleo</a>
+      <a href="/empleo" target="_blank" id="nueva-pestana">Empleo</a>
+      <a href="https://externo.example/empleo" id="externo">Externo</a>
+      <a href="/oportunidades#filtros" id="seccion">Filtros</a>
+      <a href="/contacto" id="sin-pantalla">Contacto</a>
+      <a href="/" id="inicio">Inicio</a>
+      <span id="texto">Texto</span>`
+    document.body.appendChild(enlaces)
+    const clic = (id: string, opciones: MouseEventInit = {}) =>
+      fireEvent.click(document.getElementById(id)!, opciones)
+
+    try {
+      for (const opciones of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }]) {
+        expect(clic('interno', opciones)).toBe(true)
+      }
+      const prevenido = document.getElementById('interno')!
+      prevenido.addEventListener('click', (evento) => evento.preventDefault(), { once: true })
+      clic('interno')
+      expect(screen.getByTestId('oportunidades-page')).toBeInTheDocument()
+
+      expect(clic('texto')).toBe(true)
+      expect(clic('nueva-pestana')).toBe(true)
+      expect(clic('externo')).toBe(true)
+      expect(clic('seccion')).toBe(true)
+      expect(clic('sin-pantalla')).toBe(true)
+      expect(window.location.pathname).toBe('/oportunidades')
+
+      // Desde otra pantalla, "/" vuelve al inicio sin recargar
+      expect(clic('inicio')).toBe(false)
+      expect(screen.getByTestId('authenticated-home')).toBeInTheDocument()
+      // Ya en el inicio, "/" no se intercepta
+      expect(clic('inicio')).toBe(true)
+
+      expect(clic('interno')).toBe(false)
+      expect(screen.getByTestId('empleo-page')).toBeInTheDocument()
+    } finally {
+      enlaces.remove()
+    }
+  })
+
+  it('al abrir una pantalla con una sección en la URL se desplaza hasta ella', () => {
+    const seccion = document.createElement('section')
+    seccion.id = 'destino'
+    const desplazar = vi.fn()
+    seccion.scrollIntoView = desplazar
+    document.body.appendChild(seccion)
+    irA('/empleo#destino')
+    guardarSesion()
+
+    try {
+      render(<App />)
+      expect(desplazar).toHaveBeenCalled()
+      expect(window.scrollTo).not.toHaveBeenCalled()
+    } finally {
+      seccion.remove()
+    }
+  })
+
+  it('en el inicio con una sección que no existe no se desplaza', () => {
+    irA('/#no-existe')
+    render(<App />)
+    expect(window.scrollTo).not.toHaveBeenCalled()
   })
 })

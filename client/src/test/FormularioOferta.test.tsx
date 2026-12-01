@@ -295,3 +295,43 @@ describe('FormularioOferta: editar una oferta', () => {
     expect(onEnviar.mock.lastCall![0]).toMatchObject({ imagen: null, quitarImagen: false })
   })
 })
+
+describe('FormularioOferta: duración, requisitos y ofertas online', () => {
+  it('envía la duración y los requisitos elegidos', async () => {
+    const onEnviar = abrir()
+    await rellenar()
+    await userEvent.selectOptions(screen.getByLabelText('Duración *'), 'periodo_corto')
+    await userEvent.type(screen.getByLabelText('Requisitos'), 'Ropa cómoda')
+    // Abrir el selector de foto y cancelarlo no elige ninguna
+    fireEvent.change(screen.getByLabelText('Foto de presentación'), { target: { files: [] } })
+
+    await enviar()
+
+    expect(onEnviar.mock.lastCall![0]).toMatchObject({
+      cuerpo: { tipoDuracion: 'periodo_corto', requisitos: 'Ropa cómoda' },
+      imagen: null,
+    })
+  })
+
+  it('al editar una oferta online parte sin isla ni municipio', async () => {
+    abrir({ oferta: oferta([turno('t1', 3, 2)], { modalidad: 'online', ubicacion: undefined }) })
+
+    expect(await screen.findByLabelText('Modalidad *')).toHaveValue('online')
+    await userEvent.selectOptions(screen.getByLabelText('Modalidad *'), 'presencial')
+    expect(screen.getByLabelText('Isla *')).toHaveValue('')
+    expect(screen.getByLabelText('Municipio *')).toHaveValue('')
+  })
+
+  it('no toca las categorías si se sale antes de que lleguen', async () => {
+    cleanup()
+    vi.stubGlobal('fetch', vi.fn((_url: string, { signal }: RequestInit = {}) =>
+      new Promise((_resolver, rechazar) => {
+        signal?.addEventListener('abort', () => rechazar(new DOMException('Cancelada', 'AbortError')))
+      }),
+    ))
+    abrir()
+    cleanup()
+    await new Promise((resolver) => setTimeout(resolver, 0))
+    expect(fetch).toHaveBeenCalledWith('/api/categorias', expect.anything())
+  })
+})

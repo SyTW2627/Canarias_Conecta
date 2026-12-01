@@ -3,7 +3,7 @@
  * Integrantes: Estela Fernandez Trujillo, Airam Prieto Gonzalez, Sergio Gonzalez Sanchez
  * Funcion: Tests de la pantalla de empleo: catalogo y candidaturas del voluntario, y ofertas de la entidad.
  */
-import { render, screen, within } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import Empleo from '../pages/Empleo.tsx'
@@ -553,5 +553,68 @@ describe('Empleo (entidad): errores y casos limite', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent(mensaje)
     expect(llamadas.some((llamada) => llamada.metodo === 'POST')).toBe(false)
+  })
+})
+
+// fetch cuyas respuestas se dan a mano
+function fetchManual() {
+  const pendientes: Array<{ url: string; responder: (status: number, body: unknown) => void }> = []
+  vi.stubGlobal('fetch', vi.fn((url: string, { signal }: RequestInit = {}) => new Promise<Response>((resolver, rechazar) => {
+    signal?.addEventListener('abort', () => rechazar(new DOMException('Cancelada', 'AbortError')))
+    pendientes.push({ url, responder: (status, body) => resolver(Response.json(body, { status })) })
+  })))
+  return pendientes
+}
+
+describe('Empleo: datos desconocidos y respuestas tardías', () => {
+  it('muestra el contrato y la jornada tal cual si no los conoce', async () => {
+    simularApi({ 'GET /api/empleo': pagina([empleo({ tipoContrato: 'beca', jornada: 'flexible' })]) })
+    render(<Empleo usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+
+    expect(await screen.findByText('beca')).toBeInTheDocument()
+    expect(screen.getByText('flexible')).toBeInTheDocument()
+  })
+
+  it('usa un mensaje por defecto si el catálogo falla sin explicación', async () => {
+    simularApi({ 'GET /api/empleo': { status: 500, body: {} } })
+    render(<Empleo usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+
+    expect(await screen.findByText('No se pudieron cargar las ofertas de empleo')).toBeInTheDocument()
+  })
+
+  it('el catálogo no muestra errores si se sale antes de que responda', async () => {
+    fetchManual()
+    const { unmount } = render(<Empleo usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+    unmount()
+    await act(async () => {})
+    expect(fetch).toHaveBeenCalled()
+  })
+
+  it.each([
+    ['responden', 200],
+    ['fallan', 500],
+  ])('ignora sus candidaturas si cambia de pestaña antes de que %s', async (_caso, status) => {
+    const pendientes = fetchManual()
+    render(<Empleo usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Mis candidaturas' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Ofertas de empleo' }))
+    const mias = pendientes.find(({ url }) => url === '/api/empleo/candidaturas/mias')!
+    await act(async () => mias.responder(status, status === 200 ? [candidatura()] : {}))
+
+    expect(screen.queryByText('No se pudo completar la acción')).not.toBeInTheDocument()
+  })
+
+  it.each([
+    ['responden', 200],
+    ['fallan', 500],
+  ])('la entidad ignora sus ofertas si sale antes de que %s', async (_caso, status) => {
+    const pendientes = fetchManual()
+    const { unmount } = render(<Empleo usuario={OFERTANTE} onCerrarSesion={sinSesion} />)
+    unmount()
+
+    const mias = pendientes.find(({ url }) => url === '/api/empleo/mias')!
+    await act(async () => mias.responder(status, status === 200 ? [] : {}))
+    expect(fetch).toHaveBeenCalled()
   })
 })

@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import OrganizationProfile from '../pages/OrganizationProfile.tsx'
@@ -185,5 +185,90 @@ describe('OrganizationProfile', () => {
     )
     expect(crearUrl).toHaveBeenCalledWith(archivoValido)
     expect(revocarUrl).toHaveBeenCalledWith('blob:logo')
+  })
+
+  it('edita todos los campos de la entidad y permite cerrar o cancelar el editor', async () => {
+    const llamadas = simularApi({
+      'GET /api/auth/me': { body: { user: { ...OFERTANTE } } },
+      'GET /api/ofertas/mias': { body: [] },
+      'PATCH /api/auth/me': { body: { user: { ...OFERTANTE, email: 'nuevo@ejemplo.com' } } },
+    })
+    abrir()
+    const user = userEvent.setup()
+
+    await user.click(await screen.findByRole('button', { name: 'Editar perfil' }))
+    await user.click(screen.getByRole('button', { name: 'Cerrar' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Editar perfil' }))
+    await user.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Editar perfil' }))
+    fireEvent.change(screen.getByLabelText('Imagen de perfil'), { target: { files: [] } })
+    await user.clear(screen.getByLabelText('Email'))
+    await user.type(screen.getByLabelText('Email'), 'nuevo@ejemplo.com')
+    await user.selectOptions(screen.getByLabelText('Tipo de entidad'), 'fundacion')
+    await user.selectOptions(screen.getByLabelText('Isla'), 'gran_canaria')
+    await user.type(screen.getByLabelText('Municipio'), 'Telde')
+    await user.type(screen.getByLabelText('Teléfono'), '928000000')
+    await user.type(screen.getByLabelText('Persona de contacto'), 'Pedro')
+    await user.type(screen.getByLabelText('Página web'), 'https://fundacion.org')
+    await user.type(screen.getByLabelText('CIF'), 'G87654321')
+    await user.type(screen.getByLabelText('Dirección'), 'Calle Real, 2')
+    await user.type(screen.getByLabelText('Descripción'), 'Ayudamos a quien lo necesita.')
+    await user.click(screen.getByRole('button', { name: 'Guardar cambios' }))
+
+    expect(await screen.findByText('Fundación')).toBeInTheDocument()
+    expect(screen.getByText('Telde, Gran Canaria')).toBeInTheDocument()
+    expect(screen.getByText('Pedro')).toBeInTheDocument()
+    expect(screen.getByText('Calle Real, 2')).toBeInTheDocument()
+    expect(screen.getByText('G87654321')).toBeInTheDocument()
+    expect(screen.getByText('928000000')).toBeInTheDocument()
+    expect(screen.getByText('Ayudamos a quien lo necesita.')).toBeInTheDocument()
+    expect(llamadas.filter((llamada) => llamada.metodo === 'PATCH')).toHaveLength(1)
+  })
+
+  it('muestra la isla tal cual si no la conoce y el estado por defecto de las ofertas', async () => {
+    simularApi({
+      'GET /api/auth/me': { body: { user: { ...OFERTANTE, isla: 'atlantida', municipio: 'Capital' } } },
+      'GET /api/ofertas/mias': { body: [{ id: 'of1', titulo: 'Sin estado' }] },
+    })
+    abrir()
+
+    expect(await screen.findByText('Capital, atlantida')).toBeInTheDocument()
+    expect(screen.getByText('publicada')).toBeInTheDocument()
+    expect(screen.getByText('Online')).toBeInTheDocument()
+  })
+
+  it.each([
+    ['el perfil sin mensaje', { status: 500, body: {} }, { body: [] }, 'No se pudo cargar el perfil'],
+    ['las ofertas con mensaje', { body: { user: OFERTANTE } }, { status: 500, body: { message: 'Ofertas caídas' } }, 'Ofertas caídas'],
+    ['las ofertas sin mensaje', { body: { user: OFERTANTE } }, { status: 500, body: {} }, 'No se pudieron cargar las ofertas'],
+  ])('muestra el error al cargar %s', async (_caso, perfil, ofertas, mensaje) => {
+    simularApi({ 'GET /api/auth/me': perfil, 'GET /api/ofertas/mias': ofertas })
+    abrir()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(mensaje)
+  })
+
+  it('usa un mensaje genérico si el guardado falla sin explicación', async () => {
+    simularApi({
+      'GET /api/auth/me': { body: { user: userProfile } },
+      'GET /api/ofertas/mias': { body: [] },
+      'PATCH /api/auth/me': { status: 500, body: {} },
+    })
+    abrir()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Editar perfil' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo actualizar el perfil')
+
+    const simulado = fetch as unknown as (url: string, opciones?: RequestInit) => Promise<Response>
+    vi.stubGlobal('fetch', vi.fn((url: string, opciones: RequestInit = {}) =>
+      opciones.method === 'PATCH' ? Promise.reject('sin red') : simulado(url, opciones),
+    ))
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar cambios' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo actualizar el perfil')
+    expect(fetch).toHaveBeenCalled()
   })
 })

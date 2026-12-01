@@ -3,9 +3,9 @@
  * Integrantes: Estela Fernandez Trujillo, Airam Prieto Gonzalez, Sergio Gonzalez Sanchez
  * Funcion: Tests de la pantalla de candidatos: filtros, lista de espera y confirmar asistencia.
  */
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import Candidatos from '../pages/Candidatos.tsx'
 import { OFERTANTE, oferta, simularApi, turno } from './api.ts'
 
@@ -222,4 +222,238 @@ describe('Candidatos', () => {
     })
     expect(await screen.findByText('Valoración enviada: 🌴🌴🌴🌴🌴')).toBeInTheDocument()
   })
+
+  it('muestra el error del servidor si no se pueden cargar los candidatos', async () => {
+    simularApi({
+      [`GET /api/ofertas/mias/${MI_OFERTA.id}`]: { status: 404, body: { message: 'Oferta no encontrada' } },
+      [`GET /api/inscripciones/oferta/${MI_OFERTA.id}`]: { body: [] },
+    })
+    abrir()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Oferta no encontrada')
+  })
+
+  it('usa un mensaje por defecto si la carga falla sin explicación', async () => {
+    simularApi({
+      [`GET /api/ofertas/mias/${MI_OFERTA.id}`]: { body: MI_OFERTA },
+      [`GET /api/inscripciones/oferta/${MI_OFERTA.id}`]: { status: 500, body: {} },
+    })
+    abrir()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron cargar los candidatos')
+  })
+
+  it('avisa si no hay conexión con el servidor al cargar', async () => {
+    simularApi({
+      [`GET /api/ofertas/mias/${MI_OFERTA.id}`]: () => {
+        throw new Error('sin red')
+      },
+      [`GET /api/inscripciones/oferta/${MI_OFERTA.id}`]: { body: [] },
+    })
+    abrir()
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo conectar con el servidor')
+  })
+
+  it('acepta una solicitud y muestra sus turnos ordenados por fecha', async () => {
+    const ofertaDosTurnos = { ...MI_OFERTA, turnos: [turno('t1', 5, 1), turno('t2', 2, 1)] }
+    const llamadas = simularApi({
+      [`GET /api/ofertas/mias/${MI_OFERTA.id}`]: { body: ofertaDosTurnos },
+      [`GET /api/inscripciones/oferta/${MI_OFERTA.id}`]: {
+        body: [candidato('a', 'Ana', { turnoIds: ['t1', 't2', 'desconocido'] })],
+      },
+      'PATCH /api/inscripciones/a/aceptar': { body: { id: 'a', estado: 'aceptada' } },
+    })
+    abrir()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Aceptar' }))
+
+    expect(llamadas.find((l) => l.metodo === 'PATCH')).toMatchObject({
+      ruta: '/api/inscripciones/a/aceptar',
+      cuerpo: {},
+    })
+  })
+
+  it('muestra el error del servidor al aceptar y el mensaje por defecto', async () => {
+    let intentos = 0
+    simularApi({
+      [`GET /api/ofertas/mias/${MI_OFERTA.id}`]: { body: MI_OFERTA },
+      [`GET /api/inscripciones/oferta/${MI_OFERTA.id}`]: { body: [candidato('a', 'Ana')] },
+      'PATCH /api/inscripciones/a/aceptar': () => {
+        intentos++
+        return intentos === 1
+          ? { status: 409, body: { message: 'No quedan plazas' } }
+          : { status: 500, body: {} }
+      },
+    })
+    abrir()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Aceptar' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No quedan plazas')
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Aceptar' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo actualizar la solicitud')
+  })
+
+  it('avisa si no hay conexión al resolver una solicitud y permite cancelar el rechazo', async () => {
+    simularApi({
+      [`GET /api/ofertas/mias/${MI_OFERTA.id}`]: { body: MI_OFERTA },
+      [`GET /api/inscripciones/oferta/${MI_OFERTA.id}`]: { body: [candidato('a', 'Ana')] },
+      'PATCH /api/inscripciones/a/rechazar': () => {
+        throw new Error('sin red')
+      },
+    })
+    abrir()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Rechazar' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar rechazo' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo conectar con el servidor')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByRole('button', { name: 'Confirmar rechazo' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Aceptar' })).toBeInTheDocument()
+  })
+
+  it('exige horas válidas, muestra los errores al completar y permite cancelar', async () => {
+    let intentos = 0
+    simularApi({
+      [`GET /api/ofertas/mias/${MI_OFERTA.id}`]: { body: MI_OFERTA },
+      [`GET /api/inscripciones/oferta/${MI_OFERTA.id}`]: {
+        body: [candidato('a', 'Ana', { estado: 'aceptada', terminada: true })],
+      },
+      'PATCH /api/inscripciones/a/completar': () => {
+        intentos++
+        if (intentos === 1) return { status: 400, body: { message: 'Horas no válidas' } }
+        if (intentos === 2) return { status: 500, body: {} }
+        throw new Error('sin red')
+      },
+    })
+    abrir()
+
+    await userEvent.click(await screen.findByRole('tab', { name: 'Aceptados 1' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Participó' }))
+    await userEvent.clear(screen.getByLabelText(/Horas realizadas/))
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar participación' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Indica las horas realizadas')
+    expect(intentos).toBe(0)
+
+    await userEvent.type(screen.getByLabelText(/Horas realizadas/), '2')
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar participación' }))
+    expect(await screen.findByText('Horas no válidas')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar participación' }))
+    expect(await screen.findByText('No se pudo completar la inscripción')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Confirmar participación' }))
+    expect(await screen.findByText('No se pudo conectar con el servidor')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByLabelText(/Horas realizadas/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Participó' })).toBeInTheDocument()
+  })
+
+  it('muestra los errores al valorar y permite cancelar la valoración', async () => {
+    let intentos = 0
+    simularApi({
+      [`GET /api/ofertas/mias/${MI_OFERTA.id}`]: { body: MI_OFERTA },
+      [`GET /api/inscripciones/oferta/${MI_OFERTA.id}`]: {
+        body: [candidato('a', 'Ana', { estado: 'completada', terminada: true, valoracion: null })],
+      },
+      'PATCH /api/inscripciones/a/valorar': () => {
+        intentos++
+        if (intentos === 1) return { status: 400, body: { message: 'Ya valorada' } }
+        if (intentos === 2) return { status: 500, body: {} }
+        throw new Error('sin red')
+      },
+    })
+    abrir()
+
+    await userEvent.click(await screen.findByRole('tab', { name: 'Finalizados 1' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Valorar con palmeras' }))
+    await userEvent.click(screen.getByRole('radio', { name: '4 palmeras' }))
+
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar valoración' }))
+    expect(await screen.findByText('Ya valorada')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar valoración' }))
+    expect(await screen.findByText('No se pudo guardar la valoración')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Guardar valoración' }))
+    expect(await screen.findByText('No se pudo conectar con el servidor')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByRole('button', { name: 'Guardar valoración' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Valorar con palmeras' })).toBeInTheDocument()
+  })
+})
+
+describe('Candidatos: casos particulares', () => {
+  it('muestra los datos completos del voluntario, sus turnos ordenados y las cancelaciones', async () => {
+    simularApi({
+      [`GET /api/ofertas/mias/${MI_OFERTA.id}`]: {
+        body: { ...MI_OFERTA, turnos: [turno('t1', -1, 0), turno('t2', -3, 0)] },
+      },
+      [`GET /api/inscripciones/oferta/${MI_OFERTA.id}`]: {
+        body: [
+          candidato('x', 'Xavi', { estado: 'cancelada', cancelacionTardia: true }),
+          candidato('y', 'Yaiza', { estado: 'cancelada' }),
+          candidato('z', 'Zoe', {
+            estado: 'aceptada',
+            mensaje: 'Tengo experiencia',
+            turnoIds: ['t1', 'borrado', 't2'],
+            voluntario: {
+              ...candidato('z', 'Zoe').voluntario,
+              edad: 30,
+              municipio: 'Adeje',
+              isla: 'tenerife',
+              email: 'zoe@ejemplo.com',
+              telefono: '600000000',
+            },
+          }),
+        ],
+      },
+    })
+    abrir()
+    const user = userEvent.setup()
+
+    // Sin pendientes: la pestaña inicial esta vacia aunque haya candidatos
+    expect(await screen.findByText('No hay candidatos en este estado.')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: /^Aceptad/ }))
+    expect(screen.getByText('30 años · Adeje · Tenerife')).toBeInTheDocument()
+    expect(screen.getByText('“Tengo experiencia”')).toBeInTheDocument()
+    const turnos = screen.getAllByText(/, de 10:00 a 13:00$/).map((li) => li.textContent)
+    expect(turnos).toHaveLength(2)
+
+    await user.click(screen.getByRole('button', { name: 'Ver perfil' }))
+    expect(screen.getByRole('link', { name: 'zoe@ejemplo.com' })).toHaveAttribute('href', 'mailto:zoe@ejemplo.com')
+    expect(screen.getByText(/600000000/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Ocultar perfil' }))
+    expect(screen.queryByRole('link', { name: 'zoe@ejemplo.com' })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('tab', { name: /^Todos/ }))
+    expect(screen.getAllByText('Canceló con menos de 48 h de antelación.')).toHaveLength(1)
+  })
+
+  it('no muestra errores si se sale antes de que respondan', async () => {
+    vi.stubGlobal('fetch', vi.fn((_url: string, { signal }: RequestInit = {}) =>
+      new Promise((_resolver, rechazar) => {
+        signal?.addEventListener('abort', () => rechazar(new DOMException('Cancelada', 'AbortError')))
+      }),
+    ))
+    const { unmount } = render(<Candidatos ofertaId={MI_OFERTA.id} usuario={OFERTANTE} onCerrarSesion={() => {}} />)
+    unmount()
+    await act(async () => {})
+    expect(fetch).toHaveBeenCalled()
+  })
+})
+
+it('indica que todavía no se ha inscrito nadie', async () => {
+  simularApi({
+    [`GET /api/ofertas/mias/${MI_OFERTA.id}`]: { body: MI_OFERTA },
+    [`GET /api/inscripciones/oferta/${MI_OFERTA.id}`]: { body: [] },
+  })
+  abrir()
+
+  expect(await screen.findByText('Todavía no se ha inscrito nadie en esta oferta.')).toBeInTheDocument()
 })

@@ -5,7 +5,7 @@
  */
 import { fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, type Mock } from 'vitest'
+import { describe, expect, it, vi, type Mock } from 'vitest'
 import PublicarOferta from '../pages/PublicarOferta.tsx'
 import { OFERTANTE, simularApi } from './api.ts'
 
@@ -70,5 +70,31 @@ describe('PublicarOferta', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Datos no válidos')
     expect(screen.getByLabelText('Título *')).toHaveValue('X')
     expect(window.location.pathname).toBe('/gestionar-ofertas/nueva')
+  })
+})
+
+describe('PublicarOferta: errores y foto', () => {
+  it('usa un mensaje por defecto, avisa sin conexión y envía la foto elegida', async () => {
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: vi.fn(() => 'blob:x'), revokeObjectURL: vi.fn() }))
+    let respuesta: 'error' | 'sin-red' = 'error'
+    simularApi({
+      'GET /api/categorias': { body: [{ id: 'c1', nombre: 'Medio ambiente', slug: 'm' }] },
+      'POST /api/ofertas': () => {
+        if (respuesta === 'sin-red') throw new TypeError('Failed to fetch')
+        return { status: 500, body: {} }
+      },
+    })
+    abrir()
+
+    await rellenar('Con foto')
+    await userEvent.upload(screen.getByLabelText('Foto de presentación'), new File(['png'], 'f.png', { type: 'image/png' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Publicar oferta' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo publicar la oferta')
+    const post = (fetch as Mock).mock.calls.find(([url, o]) => url === '/api/ofertas' && o?.method === 'POST')!
+    expect((post[1].body as FormData).get('imagen')).toBeInstanceOf(File)
+
+    respuesta = 'sin-red'
+    await userEvent.click(screen.getByRole('button', { name: 'Publicar oferta' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudo conectar con el servidor')
   })
 })

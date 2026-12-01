@@ -3,12 +3,12 @@
  * Integrantes: Estela Fernandez Trujillo, Airam Prieto Gonzalez, Sergio Gonzalez Sanchez
  * Funcion: Tests de la paginacion del catalogo de oportunidades.
  */
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import Oportunidades from '../pages/Oportunidades.tsx'
 import type { Oferta } from '../ofertas.ts'
-import { VOLUNTARIO, oferta, simularApi, turno } from './api.ts'
+import { OFERTANTE, VOLUNTARIO, oferta, simularApi, turno } from './api.ts'
 
 // n ofertas distintas, numeradas desde "desde"
 const variasOfertas = (n: number, desde = 1): Oferta[] =>
@@ -119,5 +119,53 @@ describe('Oportunidades: paginacion', () => {
     renderizar()
 
     expect(await screen.findByText('Catálogo temporalmente no disponible')).toBeInTheDocument()
+  })
+
+  it('aplica todos los filtros escritos por el usuario', async () => {
+    window.history.replaceState(null, '', '/oportunidades?isla=gran_canaria')
+    simularApi({
+      'GET /api/categorias': { body: [{ id: 'c1', nombre: 'Medio ambiente', slug: 'medio-ambiente' }] },
+      'GET /api/ofertas': pagina(variasOfertas(1), 1, 1),
+    })
+    render(<Oportunidades usuario={OFERTANTE} onCerrarSesion={() => {}} />)
+
+    expect(await screen.findByText('1 oportunidad')).toBeInTheDocument()
+    expect(screen.getByLabelText('Isla')).toHaveValue('gran_canaria')
+    expect(screen.getByRole('link', { name: 'Gestionar ofertas' })).toBeInTheDocument()
+
+    await userEvent.type(screen.getByLabelText('Buscar'), 'mar')
+    await userEvent.selectOptions(screen.getByLabelText('Categoría'), 'medio-ambiente')
+    await userEvent.type(screen.getByLabelText('Municipio'), 'Telde')
+    fireEvent.change(screen.getByLabelText('Desde'), { target: { value: '2030-01-01' } })
+    fireEvent.change(screen.getByLabelText('Hasta'), { target: { value: '2030-02-01' } })
+    expect(screen.getByLabelText('Hasta')).toHaveAttribute('min', '2030-01-01')
+
+    await waitFor(() => {
+      const ultima = new URL(urlsCatalogo().at(-1)!, 'http://x').searchParams
+      expect(Object.fromEntries(ultima)).toEqual({
+        q: 'mar',
+        categoria: 'medio-ambiente',
+        isla: 'gran_canaria',
+        municipio: 'Telde',
+        fechaDesde: '2030-01-01',
+        fechaHasta: '2030-02-01',
+        pagina: '1',
+      })
+    })
+  })
+
+  it('conserva las ofertas cargadas y avisa del error si falla una página posterior', async () => {
+    simularApi({
+      'GET /api/categorias': { body: [] },
+      'GET /api/ofertas': (cuerpo, url) =>
+        paginaDeUrl(url) === 1 ? catalogo30(cuerpo, url) : { status: 503, body: { message: 'Sin servicio' } },
+    })
+    renderizar()
+    await screen.findByText('Oportunidad 1')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Página 2' }))
+
+    expect(await screen.findByText('Sin servicio')).toBeInTheDocument()
+    expect(screen.getByText('Oportunidad 1')).toBeInTheDocument()
   })
 })

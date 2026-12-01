@@ -3,9 +3,9 @@
  * Integrantes: Estela Fernandez Trujillo, Airam Prieto Gonzalez, Sergio Gonzalez Sanchez
  * Funcion: Tests de la campana de notificaciones: contador, panel, marcar como leidas y recarga.
  */
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import Notificaciones from '../components/Notificaciones.tsx'
 import { simularApi } from './api.ts'
 
@@ -157,5 +157,43 @@ describe('Notificaciones', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Notificaciones, 4 sin leer' }))
     expect(llamadas.filter((l) => l.ruta === '/api/notificaciones')).toHaveLength(3)
+  })
+})
+
+describe('Notificaciones: casos particulares', () => {
+  it('cierra el panel con la campana, ignora otras teclas y la pestaña oculta', async () => {
+    const llamadas = simular([aviso('a', { enlace: '/ofertas/of1' })], 1)
+    render(<Notificaciones />)
+    const boton = await campana('Notificaciones, 1 sin leer')
+
+    await userEvent.click(boton)
+    await userEvent.keyboard('a')
+    expect(boton).toHaveAttribute('aria-expanded', 'true')
+    await userEvent.click(boton)
+    expect(boton).toHaveAttribute('aria-expanded', 'false')
+
+    const antes = llamadas.length
+    const visibilidad = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    fireEvent(document, new Event('visibilitychange'))
+    expect(llamadas).toHaveLength(antes)
+    visibilidad.mockRestore()
+
+    await userEvent.click(boton)
+    fireEvent.click(screen.getByRole('link', { name: /Aviso a/ }))
+    expect(boton).toHaveAttribute('aria-expanded', 'false')
+    expect(llamadas.some((l) => l.metodo === 'PATCH' && l.ruta === '/api/notificaciones/a/leida')).toBe(true)
+  })
+
+  it('no muestra errores si se desmonta antes de que respondan', async () => {
+    vi.stubGlobal('fetch', vi.fn((_url: string, { signal }: RequestInit = {}) =>
+      new Promise((_resolver, rechazar) => {
+        signal?.addEventListener('abort', () => rechazar(new DOMException('Cancelada', 'AbortError')))
+      }),
+    ))
+    const { unmount } = render(<Notificaciones />)
+    await act(async () => new Promise((resolver) => setTimeout(resolver, 5)))
+    unmount()
+    await act(async () => {})
+    expect(fetch).toHaveBeenCalled()
   })
 })

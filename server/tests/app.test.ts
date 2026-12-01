@@ -95,6 +95,10 @@ describe('app', () => {
     }
   })
 
+  it('no anuncia que el servidor usa Express', () => {
+    expect(app.get('x-powered-by')).toBe(false)
+  })
+
   it('expone el endpoint de salud', () => {
     const salud = capas.find((capa) => capa.route?.path === '/api/health')
     expect(salud).toBeDefined()

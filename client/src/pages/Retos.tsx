@@ -125,12 +125,11 @@ function Ranking() {
   useEffect(() => {
     const controlador = new AbortController()
     const parametros = new URLSearchParams({ mes })
-    if (isla) parametros.set('isla', isla)
-    const url = new URL('/api/gamificacion/ranking', window.location.origin)
-    url.search = parametros.toString()
+    // Solo se envian islas conocidas: el valor del select se puede manipular desde el navegador
+    if (Object.hasOwn(ISLAS, isla)) parametros.set('isla', isla)
 
     pedir<RespuestaRanking>(
-      fetch(`${url.pathname}${url.search}`, {
+      fetch(`/api/gamificacion/ranking?${parametros}`, {
         headers: cabecerasConSesion(),
         signal: controlador.signal,
       }),

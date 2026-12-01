@@ -158,16 +158,63 @@ describe('Retos', () => {
     isla.append(opcionManipulada)
     await userEvent.selectOptions(isla, opcionManipulada.value)
 
-    const peticion = await vi.waitFor(() => {
-      const solicitud = vi.mocked(fetch).mock.calls
+    // El cambio de filtro repite la peticion, pero la isla desconocida no se envia
+    const peticiones = await vi.waitFor(() => {
+      const solicitudes = vi.mocked(fetch).mock.calls
         .map(([url]) => String(url))
-        .find((url) => new URL(url, window.location.origin).searchParams.get('isla') === opcionManipulada.value)
-      if (!solicitud) throw new Error('No se solicitó el ranking con el filtro actualizado')
-      return solicitud
+        .filter((url) => url.startsWith('/api/gamificacion/ranking'))
+      if (solicitudes.length < 2) throw new Error('No se solicitó el ranking con el filtro actualizado')
+      return solicitudes
     })
-    const urlPeticion = new URL(peticion, window.location.origin)
-    expect(urlPeticion.origin).toBe(window.location.origin)
-    expect(urlPeticion.pathname).toBe('/api/gamificacion/ranking')
+    for (const peticion of peticiones) {
+      const urlPeticion = new URL(peticion, window.location.origin)
+      expect(urlPeticion.origin).toBe(window.location.origin)
+      expect(urlPeticion.pathname).toBe('/api/gamificacion/ranking')
+      expect(urlPeticion.searchParams.has('isla')).toBe(false)
+    }
+  })
+
+  it('muestra el detalle de cada reto, invita a entrar en el ranking y vuelve al mes siguiente', async () => {
+    simularApi({
+      'GET /api/gamificacion/logros': {
+        body: {
+          ...LOGROS,
+          metricas: { ...LOGROS.metricas, islas: 3 },
+          logros: [logro({ id: 'islas-3', nombre: 'Trotamundos', objetivo: 3, progreso: 3, detalle: 'Tenerife, La Palma y El Hierro' })],
+        },
+      },
+      'GET /api/gamificacion/ranking': (_cuerpo, url) => {
+        const mes = new URLSearchParams(url.split('?')[1]).get('mes')!
+        return { body: ranking({ mes, tuPosicion: null, ranking: [{ posicion: 1, nombre: 'Carlos D.', avatarUrl: null, horas: 1, colaboraciones: 1, eresTu: false }] }) }
+      },
+    })
+    render(<Retos usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+
+    expect(await screen.findByRole('list', { name: 'Tu actividad' })).toHaveTextContent('3 islas')
+    expect(screen.getByText('3 / 3 · Tenerife, La Palma y El Hierro')).toBeInTheDocument()
+    expect(await screen.findByText('Completa una colaboración este mes para entrar en el ranking.')).toBeInTheDocument()
+    expect(screen.getByText('1 colaboración')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Mes anterior' }))
+    expect(await screen.findByText(nombreMes(moverMes(mesActual(), -1)))).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Mes siguiente' }))
+    expect(await screen.findByText(nombreMes(mesActual()))).toBeInTheDocument()
+  })
+
+  it('sin conexión o sin mensaje del servidor muestra un error genérico', async () => {
+    simularApi({
+      'GET /api/gamificacion/logros': { status: 500, body: {} },
+    })
+    // El ranking falla como fallaria fetch sin red
+    const original = vi.mocked(fetch).getMockImplementation()!
+    vi.mocked(fetch).mockImplementation(async (url, opciones) => {
+      if (String(url).startsWith('/api/gamificacion/ranking')) throw new TypeError('Failed to fetch')
+      return original(url, opciones)
+    })
+    render(<Retos usuario={VOLUNTARIO} onCerrarSesion={sinSesion} />)
+
+    expect(await screen.findByText('No se pudieron cargar los datos')).toBeInTheDocument()
+    expect(await screen.findByText('No se pudo conectar con el servidor')).toBeInTheDocument()
   })
 
   it('muestra el error del servidor', async () => {

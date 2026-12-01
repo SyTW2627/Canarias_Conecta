@@ -18,7 +18,8 @@ import { Token } from '../models/Token.js'
 import { enviarCorreo } from '../services/correo.js'
 
 const PASSWORD_MIN = 8
-const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+// Los trozos del dominio no llevan puntos: cada caracter encaja de una sola forma (sin backtracking)
+const EMAIL_REGEX = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/
 const RECUPERACION_MS = 60 * 60 * 1000
 // Tiempo minimo entre dos correos de recuperacion para la misma cuenta
 const RECUPERACION_ESPERA_MS = 60 * 1000
@@ -459,7 +460,8 @@ export async function solicitarRecuperacion(req: Request, res: Response): Promis
           expiraEn: new Date(ahora + RECUPERACION_MS)
         })
 
-        const base = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/+$/, '')
+        let base = process.env.CLIENT_URL || 'http://localhost:5173'
+        while (base.endsWith('/')) base = base.slice(0, -1)
         const enlace = `${base}/restablecer-password?token=${token}`
         const nombre = escaparHtml(user.nombre)
 

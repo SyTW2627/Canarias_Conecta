@@ -170,18 +170,21 @@ test.describe('Pantalla de editar oferta', () => {
 
   test('Guardar los cambios (simulado) envía el nuevo título', async ({ page }) => {
     await simularMisOfertas(page, () => [miOfertaFalsa()]);
-    let enviado = '';
-    await page.route(`**/api/ofertas/${ID}`, (route) => {
-      if (!['PUT', 'PATCH'].includes(route.request().method())) return route.fallback();
-      enviado = route.request().postData() ?? '';
-      return route.fulfill({ json: miOfertaFalsa({ titulo: 'Título editado' }) });
-    });
+    const esGuardado = (metodo: string) => ['PUT', 'PATCH'].includes(metodo);
+    await page.route(`**/api/ofertas/${ID}`, (route) =>
+      esGuardado(route.request().method())
+        ? route.fulfill({ json: miOfertaFalsa({ titulo: 'Título editado' }) })
+        : route.fallback(),
+    );
 
     await page.goto(`/gestionar-ofertas/${ID}/editar`);
     await page.getByRole('textbox', { name: 'Título *' }).fill('Título editado');
+    const peticion = page.waitForRequest(
+      (req) => req.url().endsWith(`/api/ofertas/${ID}`) && esGuardado(req.method()),
+    );
     await page.getByRole('button', { name: 'Guardar cambios' }).click();
 
-    await expect.poll(() => enviado).toContain('Título editado');
+    expect((await peticion).postData() ?? '').toContain('Título editado');
   });
 
   test('Si guardar falla se muestra el error del servidor', async ({ page }) => {

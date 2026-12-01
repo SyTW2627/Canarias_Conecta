@@ -82,7 +82,7 @@ function VoluntariosRecomendados({ ofertaId, usuario, onCerrarSesion }: Props) {
       }
     }
 
-    cargar()
+    void cargar()
     return () => controlador.abort()
   }, [ofertaId])
 

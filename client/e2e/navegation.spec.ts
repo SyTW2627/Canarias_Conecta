@@ -70,33 +70,27 @@ test('El panel lista título y mensaje de cada notificación', async ({ page }) 
 });
 
 test('"Marcar todas como leídas" (simulado) llama a la API', async ({ page }) => {
-  let marcadas = false;
   await simularNotificaciones(page, [notificacionFalsa()]);
-  await page.route('**/api/notificaciones/leidas', (route) => {
-    marcadas = true;
-    return route.fulfill({ json: { ok: true } });
-  });
+  await page.route('**/api/notificaciones/leidas', (route) => route.fulfill({ json: { ok: true } }));
 
   await page.goto('/oportunidades');
   await page.getByRole('button', { name: /^Notificaciones/ }).click();
+  const peticion = page.waitForRequest((req) => req.url().endsWith('/api/notificaciones/leidas'));
   await page.getByRole('button', { name: 'Marcar todas como leídas' }).click();
 
-  await expect.poll(() => marcadas).toBe(true);
+  expect(new URL((await peticion).url()).pathname).toBe('/api/notificaciones/leidas');
 });
 
 test('Pulsar una notificación (simulado) la marca como leída', async ({ page }) => {
-  let marcada = '';
   await simularNotificaciones(page, [notificacionFalsa({ id: 'n-77' })]);
-  await page.route('**/api/notificaciones/*/leida', (route) => {
-    marcada = new URL(route.request().url()).pathname;
-    return route.fulfill({ json: { ok: true } });
-  });
+  await page.route('**/api/notificaciones/*/leida', (route) => route.fulfill({ json: { ok: true } }));
 
   await page.goto('/oportunidades');
   await page.getByRole('button', { name: /^Notificaciones/ }).click();
+  const peticion = page.waitForRequest((req) => /\/api\/notificaciones\/[^/]+\/leida$/.test(req.url()));
   await page.getByRole('region', { name: 'Notificaciones' }).getByRole('button', { name: /Te han aceptado/ }).click();
 
-  await expect.poll(() => marcada).toBe('/api/notificaciones/n-77/leida');
+  expect(new URL((await peticion).url()).pathname).toBe('/api/notificaciones/n-77/leida');
 });
 
 test('Una notificación con enlace lleva a su página', async ({ page }) => {

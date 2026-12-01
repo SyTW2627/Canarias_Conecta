@@ -748,7 +748,7 @@ function fechaDesdeHoy(dias: number): Date {
 }
 
 // Contrasena comun para todos los usuarios de ejemplo (solo desarrollo)
-const PASSWORD_EJEMPLO = 'Ejemplo123'
+const PASSWORD_EJEMPLO = 'joMhCMFEzChO8PKk'
 
 async function seedOfertas(): Promise<void> {
   const categorias = await Categoria.find()

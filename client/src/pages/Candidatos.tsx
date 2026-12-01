@@ -127,7 +127,8 @@ function Candidatos({ ofertaId, usuario, onCerrarSesion }: CandidatosProps) {
       }
     }
 
-    cargar()
+    // cargar() captura sus errores: no hay nada que esperar
+    void cargar()
     return () => controlador.abort()
   }, [ofertaId, recargas])
 

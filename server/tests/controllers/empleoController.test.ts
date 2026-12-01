@@ -784,3 +784,248 @@ describe('getMisCandidaturas', () => {
     expect(res.body).toEqual({ message: 'No se pudieron cargar tus candidaturas' })
   })
 })
+
+describe('casos limite', () => {
+  // Rutas con :id: un id mal formado responde 404 sin tocar la base de datos
+  it.each([
+    ['cerrarEmpleo', cerrarEmpleo, 'La oferta de empleo no existe o no es tuya'],
+    ['crearCandidatura', crearCandidatura, 'La oferta de empleo no existe o ya no está disponible'],
+    ['getCandidaturasEmpleo', getCandidaturasEmpleo, 'La oferta de empleo no existe o no es tuya'],
+    ['resolverCandidatura', resolverCandidatura, 'La candidatura no existe'],
+    ['retirarCandidatura', retirarCandidatura, 'La candidatura no existe']
+  ])('%s responde 404 si el id no es valido', async (_nombre, controlador, mensaje) => {
+    const res = crearRes()
+
+    await controlador(
+      crearReq({ usuario: ofertante, params: { id: 'abc' }, body: { estado: 'descartada' } }),
+      res
+    )
+
+    expect(res.statusCode).toBe(404)
+    expect(res.body).toEqual({ message: mensaje })
+  })
+
+  it.each([
+    [
+      'getEmpleo',
+      () => vi.spyOn(OfertaEmpleo, 'find').mockReturnValue(consulta(errorBd()) as never),
+      getEmpleo,
+      'Error al obtener la oferta de empleo'
+    ],
+    [
+      'cerrarEmpleo',
+      () => vi.spyOn(OfertaEmpleo, 'findOneAndUpdate').mockRejectedValue(errorBd()),
+      cerrarEmpleo,
+      'Error al cerrar la oferta de empleo'
+    ],
+    [
+      'crearCandidatura',
+      () => vi.spyOn(OfertaEmpleo, 'findOne').mockRejectedValue(errorBd()),
+      crearCandidatura,
+      'No se pudo enviar la candidatura'
+    ],
+    [
+      'getCandidaturasEmpleo',
+      () => vi.spyOn(OfertaEmpleo, 'find').mockReturnValue(consulta(errorBd()) as never),
+      getCandidaturasEmpleo,
+      'No se pudieron cargar las candidaturas'
+    ],
+    [
+      'resolverCandidatura',
+      () => vi.spyOn(Candidatura, 'findOneAndUpdate').mockRejectedValue(errorBd()),
+      resolverCandidatura,
+      'No se pudo actualizar la candidatura'
+    ],
+    [
+      'retirarCandidatura',
+      () => vi.spyOn(Candidatura, 'findOneAndUpdate').mockRejectedValue(errorBd()),
+      retirarCandidatura,
+      'No se pudo retirar la candidatura'
+    ]
+  ])('%s responde 500 si falla la base de datos', async (_nombre, fallar, controlador, mensaje) => {
+    fallar()
+    const res = crearRes()
+
+    await controlador(
+      crearReq({ usuario: ofertante, params: { id: nuevoId().toString() }, body: { estado: 'descartada' } }),
+      res
+    )
+
+    expect(res.statusCode).toBe(500)
+    expect(res.body).toEqual({ message: mensaje })
+  })
+
+  it('crearEmpleo responde 400 sin cuerpo o con una fecha limite que no es texto', async () => {
+    const sinCuerpo = crearRes()
+    await crearEmpleo(crearReq({ usuario: ofertante, body: undefined }), sinCuerpo)
+    expect(sinCuerpo.statusCode).toBe(400)
+    expect(sinCuerpo.body).toEqual({ message: 'El título y la descripción son obligatorios' })
+
+    const fechaNumero = crearRes()
+    await crearEmpleo(
+      crearReq({
+        usuario: ofertante,
+        body: {
+          titulo: 'Cocinero/a',
+          descripcion: 'Comedor social',
+          tipoContrato: 'temporal',
+          jornada: 'completa',
+          modalidad: 'online',
+          fechaLimite: 20261231
+        }
+      }),
+      fechaNumero
+    )
+    expect(fechaNumero.statusCode).toBe(400)
+    expect(fechaNumero.body).toEqual({ message: 'La fecha límite debe tener el formato AAAA-MM-DD' })
+  })
+
+  it('crearEmpleo no guarda un salario ni unos requisitos en blanco', async () => {
+    const crear = vi
+      .spyOn(OfertaEmpleo, 'create')
+      .mockImplementation((async () => ({ id: 'nueva', estado: 'publicada' })) as never)
+
+    await crearEmpleo(
+      crearReq({
+        usuario: ofertante,
+        body: {
+          titulo: 'Cocinero/a',
+          descripcion: 'Comedor social',
+          tipoContrato: 'temporal',
+          jornada: 'completa',
+          modalidad: 'online',
+          salario: '   ',
+          requisitos: '  '
+        }
+      }),
+      crearRes()
+    )
+
+    const datos = crear.mock.calls[0][0] as unknown as Record<string, unknown>
+    expect(datos.salario).toBeUndefined()
+    expect(datos.requisitos).toBeUndefined()
+  })
+
+  it('una oferta cuyo ofertante ya no existe sale sin organizacion', async () => {
+    const oferta = empleo({ ofertanteId: null })
+    vi.spyOn(OfertaEmpleo, 'find').mockReturnValue(consulta([oferta]) as never)
+    const res = crearRes()
+
+    await getEmpleo(crearReq({ params: { id: oferta.id } }), res)
+
+    expect(res.body).toMatchObject({ id: oferta.id, organizacion: '' })
+  })
+
+  it('getCandidaturasEmpleo rellena el perfil que falte y omite candidatos borrados', async () => {
+    const oferta = empleo()
+    vi.spyOn(OfertaEmpleo, 'find').mockReturnValue(consulta([oferta]) as never)
+    vi.spyOn(Candidatura, 'find').mockReturnValue(
+      consulta([
+        {
+          id: 'sin-perfil',
+          estado: 'preseleccionada',
+          mensaje: 'Hola',
+          createdAt: new Date('2026-11-20T10:00:00Z'),
+          fechaResolucion: new Date('2026-11-21T10:00:00Z'),
+          candidatoId: { id: 'vol', nombre: 'Ana', email: 'ana@ejemplo.com' }
+        },
+        {
+          id: 'sin-estadisticas',
+          estado: 'pendiente',
+          createdAt: new Date('2026-11-20T10:00:00Z'),
+          candidatoId: {
+            id: 'vol2',
+            nombre: 'Luis',
+            email: 'luis@ejemplo.com',
+            voluntario: { interesIds: [], habilidades: [], idiomas: ['Inglés'] }
+          }
+        },
+        { id: 'borrado', estado: 'pendiente', createdAt: new Date(), candidatoId: null }
+      ]) as never
+    )
+    const res = crearRes()
+
+    await getCandidaturasEmpleo(crearReq({ usuario: ofertante, params: { id: oferta.id } }), res)
+
+    const { candidaturas } = res.body as {
+      candidaturas: Array<{ id: string; candidato: Record<string, unknown> }>
+    }
+    const sinEstadisticas = { horasTotales: 0, colaboraciones: 0, valoracionMedia: 0, numValoraciones: 0 }
+    expect(candidaturas.map(({ id }) => id)).toEqual(['sin-perfil', 'sin-estadisticas'])
+    expect(candidaturas[0]).toMatchObject({
+      mensaje: 'Hola',
+      fechaResolucion: new Date('2026-11-21T10:00:00Z'),
+      candidato: {
+        avatarUrl: null,
+        isla: null,
+        municipio: null,
+        biografia: null,
+        intereses: [],
+        habilidades: [],
+        idiomas: [],
+        acreditaciones: [],
+        estadisticas: sinEstadisticas,
+        // Preseleccionada: se comparte el email aunque no tenga telefono
+        email: 'ana@ejemplo.com',
+        telefono: null
+      }
+    })
+    expect(candidaturas[1].candidato).toMatchObject({ idiomas: ['Inglés'], estadisticas: sinEstadisticas })
+  })
+
+  it('resolverCandidatura avisa aunque la oferta se haya borrado', async () => {
+    const id = nuevoId().toString()
+    vi.spyOn(Candidatura, 'findOneAndUpdate').mockResolvedValue({
+      id,
+      estado: 'descartada',
+      candidatoId: nuevoId(),
+      ofertaEmpleoId: nuevoId()
+    } as never)
+    vi.spyOn(OfertaEmpleo, 'findById').mockReturnValue(consulta(null) as never)
+
+    await resolverCandidatura(
+      crearReq({ usuario: ofertante, params: { id }, body: { estado: 'descartada' } }),
+      crearRes()
+    )
+
+    expect(servicio.notificar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tipo: 'candidatura_descartada',
+        mensaje: 'ONG Mar ha descartado tu candidatura para "una oferta de empleo".'
+      })
+    )
+  })
+
+  it('getMisCandidaturas incluye la ubicacion y tolera un ofertante borrado', async () => {
+    vi.spyOn(Candidatura, 'find').mockReturnValue(
+      consulta([
+        {
+          id: 'c1',
+          estado: 'preseleccionada',
+          createdAt: new Date('2026-11-20T10:00:00Z'),
+          ofertaEmpleoId: {
+            id: 'o1',
+            titulo: 'Educador/a',
+            estado: 'publicada',
+            tipoContrato: 'indefinido',
+            jornada: 'completa',
+            modalidad: 'presencial',
+            ubicacion: { isla: 'tenerife', municipio: 'La Laguna' },
+            ofertanteId: null
+          }
+        }
+      ]) as never
+    )
+    const res = crearRes()
+
+    await getMisCandidaturas(crearReq({ usuario: voluntario }), res)
+
+    expect(res.body).toEqual([
+      expect.objectContaining({
+        organizacion: '',
+        ubicacion: { isla: 'tenerife', municipio: 'La Laguna' },
+        ofertaAbierta: true
+      })
+    ])
+  })
+})

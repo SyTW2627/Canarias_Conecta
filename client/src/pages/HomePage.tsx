@@ -867,7 +867,8 @@ function usePendientesDeCerrar(ofertas: MiOferta[] | null) {
     const controlador = new AbortController()
     const revisar = conTurnosPasados
 
-    Promise.all(
+    // Cada peticion captura su error, asi que Promise.all nunca falla
+    void Promise.all(
       revisar.map((oferta) =>
         fetch(`/api/inscripciones/oferta/${encodeURIComponent(oferta.id)}`, {
           headers: cabecerasConSesion(),

@@ -59,7 +59,8 @@ function OfertaDetalle({ ofertaId, usuario, onCerrarSesion }: OfertaDetalleProps
       }
     }
 
-    cargarOferta()
+    // cargarOferta() captura sus errores: no hay nada que esperar
+    void cargarOferta()
     return () => controlador.abort()
   }, [ofertaId])
 

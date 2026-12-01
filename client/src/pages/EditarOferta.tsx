@@ -49,7 +49,8 @@ function EditarOferta({ ofertaId, usuario, onCerrarSesion }: EditarOfertaProps) 
       }
     }
 
-    cargarOferta()
+    // cargarOferta() captura sus errores: no hay nada que esperar
+    void cargarOferta()
     return () => controlador.abort()
   }, [ofertaId])
 
